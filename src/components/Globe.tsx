@@ -105,9 +105,11 @@ interface Props {
   state: GameState;
   meZone: ZoneId;
   onEnter: (zone: ZoneId | null) => void;
+  /** Play the arrival pull-in (used right after "Launch to Earth"). */
+  arriving?: boolean;
 }
 
-export function Globe({ state, meZone, onEnter }: Props) {
+export function Globe({ state, meZone, onEnter, arriving = false }: Props) {
   const [rot, setRot] = useState<{ lon: number; lat: number }>({ lon: ANCHOR[meZone][0], lat: -4 });
   const [diving, setDiving] = useState<ZoneId | null>(null);
   const [hover, setHover] = useState(false);
@@ -297,7 +299,7 @@ export function Globe({ state, meZone, onEnter }: Props) {
   const onUp = () => { setTimeout(() => { drag.current = null; }, 0); };
 
   return (
-    <div className={`globe ${diving ? 'is-diving' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
+    <div className={`globe ${diving ? 'is-diving' : ''} ${arriving ? 'is-arriving' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
       <div className="globe__stage">
         <svg viewBox="0 0 680 680" className="globe__svg" aria-label="Spinning Earth">
           <defs>

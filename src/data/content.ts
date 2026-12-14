@@ -131,7 +131,7 @@ const A = (
   coop: opts.coop ?? false,
   heartOnFail: timing === 'timed',
   reward: opts.reward ?? 25,
-  implemented: opts.implemented ?? false,
+  implemented: opts.implemented ?? true,
 });
 
 export const ACTIVITIES: ActivityDef[] = [

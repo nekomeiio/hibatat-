@@ -13,6 +13,12 @@ import { RepairPump } from './RepairPump';
 import { PlantForest } from './PlantForest';
 import { IcePath } from './IcePath';
 import { ChemicalMatching } from './ChemicalMatching';
+import { FishFood, TurtleRescue, WaterGates, WaterSaving, WhaleCleaning } from './americas';
+import { CatchRubbish, GarbageMonster, LandfillEscape } from './asia';
+import { BeatHeat, LastWater, WaterCarrier } from './africa';
+import { BuildNest, HiddenWildlife } from './oceania';
+import { EggBalance, HabitatMatch, IceStacking, MeltingPlatforms, SaveChicks } from './antarctica';
+import { FactoryShutdown, FindContaminant, ToxicCountdown } from './europe';
 
 /**
  * Every mini-game reports once through onFinish. `bonus` ≥ 10 marks a flawless run.
@@ -20,6 +26,8 @@ import { ChemicalMatching } from './ChemicalMatching';
  */
 export interface GameProps {
   partners: string[];
+  /** The player's own Iba, so games can show you in the action. */
+  me: IbaId;
   onFinish: (success: boolean, bonus?: number, share?: number) => void;
 }
 
@@ -44,6 +52,27 @@ const GAMES: Record<string, { component: ComponentType<GameProps>; howTo: string
     component: IcePath,
     howTo: ['Click an ice block, then click an arrow to slide it one step.', 'A block slid into water freezes into a floor tile.', 'Build a path so the penguin can reach the fish.'],
   },
+  'turtle-rescue': { component: TurtleRescue, howTo: ['Guide each turtle through the nets to the open sea (arrows or tap a neighbouring square).', 'Plastic bags look like jellyfish — a turtle that bites one has to start over.', 'Free three turtles.'] },
+  'water-gates': { component: WaterGates, howTo: ['Tap a gate to switch which way its water flows.', 'Send every clean source to the reservoir and the dirty water to the treatment pond.', 'Nothing dirty should reach the reservoir or the sea.'] },
+  'whale-cleaning': { component: WhaleCleaning, howTo: ['Press and drag across the plastic and slime caught in the whale\'s baleen.', 'Slime takes a few more scrubs.', 'Take your time — the whale is patient.'] },
+  'water-saving': { component: WaterSaving, howTo: ['Pick a seedling, then hold the button to pour.', 'Stop when the water sits in its green band.', 'Every pour counts as a prompt: fewer pours and no waste earn a bonus.'] },
+  'fish-food': { component: FishFood, howTo: ['Natural food (little shrimp) and plastic pellets drift down.', 'Tap food to feed the fish, tap plastic to scoop it out.', 'Plastic that reaches the fish gets swallowed. Feed ten meals.'] },
+  'landfill-escape': { component: LandfillEscape, howTo: ['Climb out of the landfill while rubbish tumbles down.', 'Move between lanes with ← → (or tap left/right). Watch the shadows.', 'Getting hit stuns you and slides you back a little.'] },
+  'garbage-monster': { component: GarbageMonster, howTo: ['A monster made of rubbish is chasing you through the city!', 'Jump the rubble with Space or a tap.', 'Survive 30 seconds. Three hits and it catches you.'] },
+  'catch-rubbish': { component: CatchRubbish, howTo: ['Rubbish is floating down the river.', 'Move the bin with your pointer or ← →.', 'Misses are fine — keep going until the river is clear.'] },
+  'water-carrier': { component: WaterCarrier, howTo: ['Carry the water pot home across uneven ground.', 'Lean against the wobble with ← → (or hold the lean buttons).', 'Tilt too far and water spills. Deliver at least 30%.'] },
+  'beat-heat': { component: BeatHeat, howTo: ['Heat rays sweep the dunes. Red columns are about to be hit.', 'Move with ← → or tap a column. Shade under rocks and trees is always safe.', 'Three burns and you overheat. Last 30 seconds.'] },
+  'last-water': { component: LastWater, howTo: ['Trek to the spring across the sand (arrows or tap).', 'Every step costs a sip; sand pits cost two more.', 'Every four steps a sandstorm moves the pits. Don\'t run dry!'] },
+  'build-nest': { component: BuildNest, howTo: ['Materials fall from the canopy.', 'Catch twigs, moss, feathers and grass with the nest. Dodge straws, wire and caps.', 'Collect twelve good pieces.'] },
+  'hidden-wildlife': { component: HiddenWildlife, howTo: ['Animals are hiding behind bushes, rocks and logs.', 'Watch for rustling to spot where they are.', 'Find them all — no rush.'] },
+  'habitat-match': { component: HabitatMatch, howTo: ['Choose an animal, then tap the place where it lives.', 'A wrong guess gives you a hint about the animal.', 'Place all six.'] },
+  'save-chicks': { component: SaveChicks, howTo: ['The ice under the colony is melting.', 'Tap chicks that wander toward the edge to bring them back to the middle.', 'Lose two and the colony is in danger. Hold out for 30 seconds.'] },
+  'melting-platforms': { component: MeltingPlatforms, howTo: ['Cross the floes from the left shore to the right.', 'Each floe melts soon after you step on it; thin cracked ones melt faster.', 'Fall in and you start again with new floes.'] },
+  'egg-balance': { component: EggBalance, howTo: ['Hold to waddle (or Space); let go to slow down.', 'Slick blue ice makes you slide; rushing makes the egg wobble.', 'Wait for the cracks to close before crossing them.'] },
+  'ice-stacking': { component: IceStacking, howTo: ['An ice block slides back and forth above the stack.', 'Tap (or Space) to drop it. Overhangs break off.', 'Stack ten blocks.'] },
+  'factory-shutdown': { component: FactoryShutdown, howTo: ['Every alarm must go dark to shut the plant down safely.', 'Each switch flips its own alarm and the ones next to it.', 'Two panels to clear.'] },
+  'find-contaminant': { component: FindContaminant, howTo: ['One drum is leaking into the river.', 'Read the clues and inspect the drums.', 'Name the leaking one — wrong guesses reveal another clue.'] },
+  'toxic-countdown': { component: ToxicCountdown, howTo: ['Gas is filling the works! Three quick fixes before it does.', 'Vent valves in order, reconnect the coolant lines, then mix the neutraliser.', 'You have 45 seconds.'] },
   'chemical-matching': {
     component: ChemicalMatching,
     howTo: ['Each chemical needs the right containment.', 'Select a chemical, then choose its container.', 'Read the hazard clues. Fewer mistakes = bonus points.'],
@@ -110,7 +139,7 @@ export function ActivityHost() {
           </Panel>
         )}
 
-        {phase === 'play' && <div className="stage"><Game key={round} onFinish={finish} partners={partners} /></div>}
+        {phase === 'play' && <div className="stage"><Game key={round} onFinish={finish} partners={partners} me={me.iba} /></div>}
 
         {phase === 'done' && result && (
           <Panel className="center prose result">

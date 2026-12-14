@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { mePlayer, neighbours, useGame, zoneProgress } from '../game/store';
 import type { ZoneId } from '../game/types';
 import { ZONES, ZONE_IDS } from '../data/content';
@@ -17,6 +17,8 @@ export function WorldMap() {
   const me = mePlayer(state)!;
   const near = neighbours(state.routes, me.zone);
   const [drawer, setDrawer] = useState<'zones' | 'station' | null>(null);
+  // Arriving straight from "Launch to Earth": fade in from black and pull the camera in on the globe.
+  const arriving = useRef(!!state.startedAt && state.now - state.startedAt < 2500).current;
   // The planet view opens on the spinning globe; diving into a zone reveals the full map.
   // Clicking a zone on the globe shows that zone alone, as a floating-island diorama.
   const [view, setView] = useState<{ mode: 'globe' | 'zone' | 'board'; focus: ZoneId | null }>({ mode: 'globe', focus: null });
@@ -38,9 +40,10 @@ export function WorldMap() {
     <Frame>
       <Hud />
       <main className={`hub ${drawer ? `is-${drawer}-open` : ''}`}>
+        {arriving && <div className="launch-fade" aria-hidden />}
         <div className="board-wrap">
           {view.mode === 'globe' ? (
-            <Globe state={state} meZone={me.zone} onEnter={(focus) => setView({ mode: focus ? 'zone' : 'board', focus })} />
+            <Globe state={state} meZone={me.zone} arriving={arriving} onEnter={(focus) => setView({ mode: focus ? 'zone' : 'board', focus })} />
           ) : view.mode === 'zone' && view.focus ? (
             <div className="zone-stage paint">
               <ZoneDiorama state={state} zone={view.focus} meId={me.id} onRegion={onDioramaRegion} />

@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "animate": {
+      "commit": "71bc617e7000e69b679549f13ea132e696420d6c",
+      "computedHash": "0c7b6b236797e43a0b185dc4913484612efa4f8d22ce05812f7467761120837d",
+      "skillPath": "SKILL.md",
+      "source": "delphi-ai/animate-skill",
+      "sourceType": "github"
+    },
+    "animation-performance": {
+      "commit": "4bab469fa87246679a299596e619e730a174e1f9",
+      "computedHash": "85cfa2798d4e65635b97bc80e24e3f7f78e0f5f620b189ab7e3163552b3e74e4",
+      "skillPath": "skills/animation-performance/SKILL.md",
+      "source": "thedaviddias/Front-End-Checklist",
+      "sourceType": "github"
+    },
+    "design-game": {
+      "commit": "53676bd2a524989745ce7cbd4128c17e8a20dd3d",
+      "computedHash": "a48440cb809453604185b485d55baa496c8631e96f09995788e8d7df5a8edbff",
+      "skillPath": "skills/design-game/SKILL.md",
+      "source": "PlayableIntelligence/game-creator",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -180,7 +180,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const now = Date.now();
       const next: GameState = {
         ...initialState(), settings: s.settings, me: s.me, lobbySize: s.lobbySize,
-        players, startedAt: now, now, screen: 'zone', ...initialDirector(now), world: initialWorld(now),
+        players, startedAt: now, now, screen: 'map', ...initialDirector(now), world: initialWorld(now),
       };
       return log(next, `The Ibas land on Earth! You start in ${ZONES[players[0].zone].name}.`, 'good');
     }
