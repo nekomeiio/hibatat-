@@ -47,7 +47,7 @@ export function MainMenu() {
         <div className="menu__ibas">
           {IBAS.map((i, n) => (
             <span key={i.id} className="menu__iba" style={{ ['--i' as string]: n }}>
-              <Iba id={i.id} size={58} mood={n === 2 ? 'happy' : 'idle'} />
+              <Iba id={i.id} size={86} mood={i.id === 'siba' ? 'happy' : 'idle'} />
             </span>
           ))}
         </div>

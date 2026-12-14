@@ -9,13 +9,13 @@ export interface IbaDef {
 }
 
 // Placeholder designs from the written brief until the six-Iba reference sheet is supplied.
-// Artwork: public/ibas/*.png, cut from the supplied character sheet (reading order).
+// Artwork: public/ibas/*.png, from the supplied transparent character PNGs.
 export const IBAS: IbaDef[] = [
-  { id: 'hiba', name: 'Hiba', personality: 'Quick and fearless — the lightning clip says it all', hair: '#5a93d6', accent: '#f2c14e' },
-  { id: 'siba', name: 'Siba', personality: 'Scrappy explorer with a scar from every zone', hair: '#5a93d6', accent: '#7bd389' },
-  { id: 'shuba', name: 'Shuba', personality: 'Playful, never without the paw-print clip', hair: '#6cc3ee', accent: '#f6b8c8' },
-  { id: 'giba', name: 'Giba', personality: 'Cuddly and steady, with round little buns', hair: '#6cc3ee', accent: '#9be3ff' },
-  { id: 'miba', name: 'Miba', personality: 'Sweet-natured; braids her hair before every job', hair: '#5a93d6', accent: '#ff8fa3' },
+  { id: 'hiba', name: 'Hiba', personality: 'Cuddly and steady, with round little space buns', hair: '#6cc3ee', accent: '#9be3ff' },
+  { id: 'siba', name: 'Siba', personality: 'Playful, never without the paw-print clip', hair: '#6cc3ee', accent: '#f6b8c8' },
+  { id: 'shuba', name: 'Shuba', personality: 'Quick and fearless — the lightning clip says it all', hair: '#5a93d6', accent: '#f2c14e' },
+  { id: 'giba', name: 'Giba', personality: 'Sweet-natured, with a heart mark and a neat braid', hair: '#5a93d6', accent: '#ff8fa3' },
+  { id: 'miba', name: 'Miba', personality: 'Scrappy explorer with a scar from every zone', hair: '#5a93d6', accent: '#7bd389' },
   { id: 'viba', name: 'Viba', personality: 'Sleepy, serene and surprisingly wise', hair: '#8fb3d9', accent: '#b6e3c6' },
 ];
 

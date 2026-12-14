@@ -3,6 +3,7 @@ import type { Player, ZoneId } from '../game/types';
 import { ZONES } from '../data/content';
 import { WILDLIFE, regionById, type Terrain, type Weather } from '../data/world';
 import { Iba } from './Iba';
+import { Boulder, Fern, Pebbles, Tree } from './lowpoly';
 
 const mix = (a: string, b: string, t: number) => {
   const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
@@ -208,7 +209,7 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
   const dark = weather === 'storm' ? 0.35 : weather === 'rain' || weather === 'fog' ? 0.15 : 0;
   const ground = mix(g0, g1, health);
   return (
-    <div className={`scene scene--${weather}`}>
+    <div className={`scene paint scene--${weather}`}>
       <svg viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice" className="scene__svg" aria-hidden>
         <defs>
           <linearGradient id={`sky-${region}`} x1="0" x2="0" y1="0" y2="1">
@@ -229,12 +230,8 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
         )}
         <g className="scene__landmark">{LANDMARK[region]?.(health)}</g>
         {Array.from({ length: plants }, (_, i) => (
-          <g key={i} transform={`translate(${30 + i * 62} ${146 - (i % 2) * 6})`}>
-            <g className="grow">
-              <rect x="-2" y="-14" width="4" height="16" fill="#6b4a30" />
-              <circle cy="-20" r="11" fill={pal.leaf} stroke="#24502c" strokeWidth={1.5} />
-              <circle cx="-7" cy="-14" r="7" fill={pal.leaf} stroke="#24502c" strokeWidth={1.5} />
-            </g>
+          <g key={i} transform={`translate(${30 + i * 62} ${150 - (i % 2) * 6})`}>
+            <g className="grow"><Tree x={0} y={0} s={0.9 + (i % 3) * 0.15} c={pal.leaf} /></g>
           </g>
         ))}
         {Array.from({ length: litter }, (_, i) => (
@@ -242,9 +239,15 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
             fill={['#9fd6e8', '#e07a5f', '#c9c2a8'][i % 3]} transform={`rotate(${(i * 37) % 60 - 30} ${27 + i * 52} ${166 + (i % 2) * 12})`} />
         ))}
         {incident && <path d="M0 176 Q70 164 140 180 Q90 194 0 190 Z" fill="#26222e" opacity={0.6} className="scene__spill" />}
+        {/* foreground framing: boulders and ferns, like a painted diorama edge */}
+        <g>
+          <Boulder x={26} y={190} s={1.4} c={r.terrain === 'ice' ? '#dfeef6' : '#8f8a84'} />
+          <Boulder x={378} y={191} s={1.2} c={r.terrain === 'ice' ? '#dfeef6' : '#8f8a84'} />
+          {r.terrain !== 'ice' && r.terrain !== 'sand' && <><Fern x={56} y={192} s={1} c={mix('#8a9a3a', '#5f9a2e', health)} /><Fern x={350} y={193} s={0.9} c={mix('#8a9a3a', '#5f9a2e', health)} /></>}
+          <Pebbles x={200} y={190} n={7} spread={70} seed={region.length} />
+        </g>
       </svg>
       {weather !== 'clear' && <div className={`weather weather--${weather}`} aria-hidden />}
-      <div className="scene__foliage" aria-hidden />
       <div className="scene__actors">
         {wildlife.map((id, i) => {
           const w = WILDLIFE.find((x) => x.id === id)!;
