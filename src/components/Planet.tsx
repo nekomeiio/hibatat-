@@ -1,4 +1,4 @@
-// The menu's floating home world. (The in-game map lives in WorldBoard.tsx.)
+// The menu's floating home world.
 
 /** The menu's floating home world: a tiny restored planet with the Ibas' cottage. */
 export function HomeWorld() {

@@ -25,7 +25,7 @@ export function Lobby() {
           const iba = i === 0 ? state.me! : others[i - 1].id;
           return (
             <div key={i} className={`pod ${open ? 'pod--open' : ''} ${i === 0 ? 'pod--you' : ''}`}>
-              <div className="pod__glass">{!open && <Iba id={iba} size={110} mood={i === 0 ? 'happy' : 'idle'} />}</div>
+              <div className="pod__glass">{!open && <Iba id={iba} size={160} mood={i === 0 ? 'happy' : 'idle'} />}</div>
               <div className="pod__plate">
                 {open ? <span className="muted">Empty pod</span> : (
                   <>

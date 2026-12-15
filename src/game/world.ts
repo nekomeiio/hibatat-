@@ -1,12 +1,12 @@
 import type { GameState, MaterialId, Player, WorldState, ZoneId } from './types';
 import {
-  FACILITIES, FACTIONS, FLOWS, GEAR, LOCAL_SEASONS, MATERIAL_WEIGHT, ROUTE_BASE, ROUTE_INFO, SEASON_NAMES, TERRAIN, WILDLIFE,
-  regionById, regionsOf, type FactionId, type GearId, type RouteKind, type Terrain,
+  FLOWS, LOCAL_SEASONS, MATERIAL_WEIGHT, ROUTE_BASE, ROUTE_INFO, SEASON_NAMES, TERRAIN, WILDLIFE,
+  regionById, regionsOf, type RouteKind,
 } from '../data/world';
 import { MATERIALS, MATERIAL_IDS, ZONES, ZONE_IDS } from '../data/content';
 import {
-  BASE_CAPACITY, BASE_SUPPLY, CARAVAN_SAIL_MS, CARAVAN_STAY_MS, ECO_TICK_MS, FACILITY_SUPPLY, FACTION_DISCOUNT, FACTION_PERK_AT,
-  FIRST_INCIDENT_MS, HARNESS_CAPACITY, HAZARD_MULT, INCIDENT_MIN_GAP_MS, LOAD_PENALTY, MATERIAL_PRICE, OWN_PRESSURE_RATE,
+  BASE_CAPACITY, BASE_SUPPLY, ECO_TICK_MS,
+  FIRST_INCIDENT_MS, HAZARD_MULT, INCIDENT_MIN_GAP_MS, LOAD_PENALTY, MATERIAL_PRICE, OWN_PRESSURE_RATE,
   SCARCITY_MARKUP, SEASON_MS, STOCK_START, STOCK_TARGET, WILDLIFE_RELIEF, WILDLIFE_REWARD,
 } from '../data/balance';
 import { banner, log, neighbours, updatePlayer, zoneProgress } from './helpers';
@@ -22,8 +22,6 @@ export const initialWorld = (now: number): WorldState => ({
   pressure: Object.fromEntries(ZONE_IDS.map((z) => [z, 15])) as Record<ZoneId, number>,
   flowNow: FLOWS.map(() => 0),
   stock: Object.fromEntries(MATERIAL_IDS.map((m) => [m, STOCK_START])) as Record<MaterialId, number>,
-  standing: Object.fromEntries(FACTIONS.map((f) => [f.id, 20])) as Record<FactionId, number>,
-  caravan: { zone: 'europe', to: null, departAt: now + CARAVAN_STAY_MS, arriveAt: 0, stalled: null, goods: { parts: 2, seeds: 3 } },
   wildlife: Object.fromEntries(WILDLIFE.map((w) => [w.id, { zone: w.routine[0][0], region: w.routine[0][1] }])),
   lastIncidentAt: 0,
 });
@@ -39,95 +37,97 @@ export const routeKey = (a: ZoneId, b: ZoneId) => [a, b].sort().join('|');
 export const routeInfo = (a: ZoneId, b: ZoneId): { name: string; kind: RouteKind } =>
   ROUTE_INFO[routeKey(a, b)] ?? { name: `${ZONES[a].name}–${ZONES[b].name} passage`, kind: 'sea' };
 
-export interface Condition { label: string; mult: number; easedBy: GearId }
+export interface Condition { label: string; mult: number }
 
-/** Seasonal conditions on a route, each with its environmental cause and the gear that eases it. */
+/** Seasonal conditions on a route, each with its environmental cause. */
 export function routeConditions(s: GameState, a: ZoneId, b: ZoneId): Condition[] {
   const kind = routeInfo(a, b).kind;
   const out: Condition[] = [];
   for (const z of [a, b]) {
     const ls = localSeason(s, z);
-    if (kind === 'sea' && ls.weather === 'storm') out.push({ label: `${ls.name} (${ZONES[z].name})`, mult: 2, easedBy: 'floatRaft' });
-    if (kind === 'sea' && z === 'asia' && s.world.season === 1) out.push({ label: 'Monsoon swell', mult: 1.3, easedBy: 'floatRaft' });
-    if (z === 'antarctica' && s.world.season === 1) out.push({ label: 'Polar-night sea ice', mult: 1.5, easedBy: 'iceGrips' });
-    if (z === 'antarctica' && s.world.season === 3 && kind === 'ice') out.push({ label: 'Melting floes', mult: 1.5, easedBy: 'iceGrips' });
-    if (z === 'europe' && s.world.season === 3 && kind === 'mountain') out.push({ label: 'Snow on the pass', mult: 1.5, easedBy: 'climbingKit' });
+    if (kind === 'sea' && ls.weather === 'storm') out.push({ label: `${ls.name} (${ZONES[z].name})`, mult: 2 });
+    if (kind === 'sea' && z === 'asia' && s.world.season === 1) out.push({ label: 'Monsoon swell', mult: 1.3 });
+    if (z === 'antarctica' && s.world.season === 1) out.push({ label: 'Polar-night sea ice', mult: 1.5 });
+    if (z === 'antarctica' && s.world.season === 3 && kind === 'ice') out.push({ label: 'Melting floes', mult: 1.5 });
+    if (z === 'europe' && s.world.season === 3 && kind === 'mountain') out.push({ label: 'Snow on the pass', mult: 1.5 });
   }
   return out;
 }
 
-/** Storms ground the Driftwood rafts, which is what stops facility goods shipping out. */
-export const routeStormy = (s: GameState, a: ZoneId, b: ZoneId) => routeConditions(s, a, b).some((c) => c.mult >= 2);
 
 // ---------- carrying ----------
 
 export const carried = (p: Player) => MATERIAL_IDS.reduce((sum, m) => sum + p.inventory[m] * MATERIAL_WEIGHT[m], 0);
-export const capacity = (p: Player) => BASE_CAPACITY + (p.gear.includes('haulHarness') ? HARNESS_CAPACITY : 0);
-const loadMult = (p: Player) =>
-  1 + (LOAD_PENALTY * (p.gear.includes('haulHarness') ? 0.5 : 1) * Math.min(1, carried(p) / capacity(p)));
+export const capacity = (_p: Player) => BASE_CAPACITY;
+const loadMult = (p: Player) => 1 + LOAD_PENALTY * Math.min(1, carried(p) / capacity(p));
 
 // ---------- movement ----------
 
-export function travelCost(s: GameState, p: Player, to: ZoneId) {
-  const kind = routeInfo(p.zone, to).kind;
+/** Energy for one route leg between two connected zones. */
+function legCost(s: GameState, p: Player, a: ZoneId, b: ZoneId) {
+  const kind = routeInfo(a, b).kind;
   let cost = ROUTE_BASE[kind];
-  for (const g of p.gear) cost *= GEAR[g].routes?.[kind] ?? 1;
-  for (const c of routeConditions(s, p.zone, to)) cost *= p.gear.includes(c.easedBy) ? Math.sqrt(c.mult) : c.mult;
-  return Math.round(cost * loadMult(p));
+  for (const c of routeConditions(s, a, b)) cost *= c.mult;
+  return cost * loadMult(p);
 }
 
-const HAZARD_GEAR: Record<Terrain, GearId | null> = {
-  ice: 'iceGrips', mud: 'wadingBoots', water: 'wadingBoots', sand: 'sunHood', rock: 'climbingKit', urban: null, grass: null, forest: null,
+/**
+ * Every zone is reachable: the cheapest chain of routes from where the player stands.
+ * Far zones cost the sum of their legs, so distance and seasons still matter.
+ */
+export function travelPlan(s: GameState, p: Player, to: ZoneId): { cost: number; via: ZoneId[] } {
+  const dist = new Map<ZoneId, number>([[p.zone, 0]]);
+  const prev = new Map<ZoneId, ZoneId>();
+  const open = new Set<ZoneId>([p.zone]);
+  const done = new Set<ZoneId>();
+  while (open.size) {
+    const at = [...open].sort((x, y) => dist.get(x)! - dist.get(y)!)[0];
+    open.delete(at);
+    done.add(at);
+    if (at === to) break;
+    for (const n of neighbours(s.routes, at)) {
+      if (done.has(n)) continue;
+      const d = dist.get(at)! + legCost(s, p, at, n);
+      if (d < (dist.get(n) ?? Infinity)) { dist.set(n, d); prev.set(n, at); open.add(n); }
+    }
+  }
+  const via: ZoneId[] = [];
+  for (let z = prev.get(to); z && z !== p.zone; z = prev.get(z)) via.unshift(z);
+  return { cost: Math.round(dist.get(to) ?? Infinity), via };
+}
+
+export const travelCost = (s: GameState, p: Player, to: ZoneId) => travelPlan(s, p, to).cost;
+
+/** "Atlantic crossing" for a direct route, or "via Europe" for a longer trip. */
+export const travelLabel = (s: GameState, p: Player, to: ZoneId) => {
+  const { via } = travelPlan(s, p, to);
+  return via.length ? `via ${via.map((z) => ZONES[z].name).join(', ')}` : routeInfo(p.zone, to).name;
 };
 
-/** Whether a region is a seasonal hazard right now, and which gear makes it safe. */
+/** Whether a region is a seasonal hazard right now (and why). */
 export function regionHazard(s: GameState, regionId: string) {
   const r = regionById(regionId);
   const ls = localSeason(s, r.zone);
-  return ls.hazardRegion === regionId ? { why: ls.note, gear: HAZARD_GEAR[r.terrain] } : null;
+  return ls.hazardRegion === regionId ? { why: ls.note } : null;
 }
 
 export function regionCost(s: GameState, p: Player, regionId: string) {
   const r = regionById(regionId);
   let cost = TERRAIN[r.terrain].cost * (localSeason(s, r.zone).terrain?.[r.terrain] ?? 1);
-  for (const g of p.gear) cost *= GEAR[g].terrain?.[r.terrain] ?? 1;
-  const hz = regionHazard(s, regionId);
-  if (hz && !(hz.gear && p.gear.includes(hz.gear))) cost *= HAZARD_MULT;
+  if (regionHazard(s, regionId)) cost *= HAZARD_MULT;
   return Math.round(cost * loadMult(p));
 }
 
 // ---------- economy ----------
 
-export const facilityOnline = (s: GameState, taskId: string) => {
-  const f = FACILITIES[taskId];
-  const t = s.zones[f.zone].tasks.find((x) => x.id === taskId);
-  return !!t && t.contributed >= t.required;
-};
-
-/** A facility ships when its zone has at least one route the rafts can sail. */
-export const zoneShipping = (s: GameState, zone: ZoneId) => neighbours(s.routes, zone).some((n) => !routeStormy(s, zone, n));
 
 export function price(s: GameState, m: MaterialId) {
   const scarcity = Math.max(0, 1 - s.world.stock[m] / STOCK_TARGET);
-  const perk = FACTIONS.some((f) => f.discount.includes(m) && s.world.standing[f.id] >= FACTION_PERK_AT);
-  return Math.round(MATERIAL_PRICE[m] * (1 + SCARCITY_MARKUP * scarcity) * (perk ? 1 - FACTION_DISCOUNT : 1));
+  return Math.round(MATERIAL_PRICE[m] * (1 + SCARCITY_MARKUP * scarcity));
 }
 
-export const caravanPrice = (s: GameState, m: MaterialId) =>
-  Math.round(MATERIAL_PRICE[m] * (s.world.standing.driftwood >= FACTION_PERK_AT ? 1 : 1.2));
-
-/** Standing changes when the team contributes materials a faction cares about. Machines and forests pull against each other. */
-export function shiftStanding(s: GameState, m: MaterialId): GameState {
-  const st = { ...s.world.standing };
-  for (const f of FACTIONS) if (f.likes.includes(m)) st[f.id] = Math.min(100, st[f.id] + 4);
-  if (m === 'parts' || m === 'recyclers') st.seedkeepers = Math.max(0, st.seedkeepers - 1);
-  if (m === 'seeds') st.tinkerbots = Math.max(0, st.tinkerbots - 1);
-  return { ...s, world: { ...s.world, standing: st } };
-}
 
 // ---------- the ecology tick ----------
-
-const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
 
 function stepSeason(s: GameState): GameState {
   const season = Math.floor((s.now - (s.startedAt ?? s.now)) / SEASON_MS) % 4;
@@ -147,7 +147,7 @@ function stepWildlife(s: GameState): GameState {
     const cur = wildlife[w.id];
     let [zone, region] = w.routine[s.world.season];
     // The herd only waits at the village well if it actually gives water.
-    if (region === 'af-village' && !facilityOnline(s, 'af-pump')) region = 'af-oasis';
+    if (region === 'af-village' && !s.zones.africa.reachedFull) region = 'af-oasis';
     if (zone !== cur.zone && zoneProgress(s.zones[zone]) < w.needs) {
       if (me && (me.zone === zone || me.zone === cur.zone)) next = log(next, `${w.icon} The ${w.name.toLowerCase()} didn't come to ${ZONES[zone].name} — it's still too damaged for them.`, 'warn');
       continue;
@@ -181,32 +181,8 @@ function stepPressure(s: GameState): { s: GameState; inflow: Record<ZoneId, { am
 function stepMarket(s: GameState): GameState {
   const stock = { ...s.world.stock };
   for (const m of MATERIAL_IDS) stock[m] += BASE_SUPPLY;
-  for (const [taskId, f] of Object.entries(FACILITIES)) {
-    if (facilityOnline(s, taskId) && zoneShipping(s, f.zone)) stock[f.material] += FACILITY_SUPPLY * localSeason(s, f.zone).growth;
-  }
   for (const m of MATERIAL_IDS) stock[m] = Math.min(STOCK_TARGET * 1.5, stock[m]);
   return { ...s, world: { ...s.world, stock } };
-}
-
-function stepCaravan(s: GameState): GameState {
-  const c = s.world.caravan;
-  const me = s.players.find((p) => !p.isBot);
-  let next = s;
-  if (c.to) {
-    if (s.now < c.arriveAt) return s;
-    const goods: Partial<Record<MaterialId, number>> = {};
-    for (const m of [pick(MATERIAL_IDS), pick(MATERIAL_IDS)]) goods[m] = (goods[m] ?? 0) + 2;
-    next = { ...s, world: { ...s.world, caravan: { zone: c.to, to: null, departAt: s.now + CARAVAN_STAY_MS, arriveAt: 0, stalled: null, goods } } };
-    if (me?.zone === c.to) next = log(next, `🦦 The Driftwood Traders' raft has docked in ${ZONES[c.to].name}.`, 'good');
-    return next;
-  }
-  if (s.now < c.departAt) return s;
-  const open = neighbours(s.routes, c.zone).filter((z) => !routeStormy(s, c.zone, z));
-  if (!open.length) {
-    return { ...s, world: { ...s.world, caravan: { ...c, stalled: 'Storm-bound in port', departAt: s.now + 10_000 } } };
-  }
-  const to = pick(open);
-  return { ...s, world: { ...s.world, caravan: { ...c, to, arriveAt: s.now + CARAVAN_SAIL_MS, stalled: null } } };
 }
 
 function stepIncidents(s: GameState, inflow: Record<ZoneId, { amount: number; cause: string }>): GameState {
@@ -223,13 +199,12 @@ function stepIncidents(s: GameState, inflow: Record<ZoneId, { amount: number; ca
   return { ...next, world: { ...next.world, lastIncidentAt: s.now } };
 }
 
-/** The planet's heartbeat: seasons, pressure and flows, supply, the caravan, wildlife and incidents. */
+/** The planet's heartbeat: seasons, pressure and flows, supply, wildlife and incidents. */
 export function stepWorld(s: GameState): GameState {
   if (!s.startedAt || s.now < s.world.ecoAt) return s;
   let next = stepSeason({ ...s, world: { ...s.world, ecoAt: s.now + ECO_TICK_MS } });
   const p = stepPressure(next);
   next = stepMarket(p.s);
-  next = stepCaravan(next);
   return stepIncidents(next, p.inflow);
 }
 

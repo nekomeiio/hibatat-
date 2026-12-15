@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useGame } from '../game/store';
+import { hasSave, loadGame } from '../game/save';
 import { IBAS } from '../data/content';
 import { Iba } from '../components/Iba';
 import { HomeWorld } from '../components/Planet';
@@ -12,9 +13,12 @@ export function MainMenu() {
   const go = (screen: typeof state.screen) => dispatch({ type: 'nav', screen });
   const [sel, setSel] = useState(0);
   const [modal, setModal] = useState<'news' | 'quit' | null>(null);
+  const saved = useState(hasSave)[0];
+  const resume = () => { const s = loadGame(); if (s) dispatch({ type: 'load', state: s }); else go(state.me ? 'lobby' : 'select'); };
   const items: Item[] = [
-    { label: 'Start Game', go: () => go(state.me ? 'lobby' : 'select') },
-    { label: 'Choose your Iba', go: () => go('select') },
+    // The big button starts by choosing your Iba (or picks up a saved game).
+    saved ? { label: 'Continue', go: resume } : { label: 'Choose your Iba', go: () => go('select') },
+    ...(saved ? [{ label: 'New Game', go: () => go('select') }] : []),
     { label: 'How to Play', go: () => go('howto') },
     { label: 'Field Guide', go: () => go('guide') },
     { label: 'Settings', go: () => go('settings') },
@@ -37,9 +41,8 @@ export function MainMenu() {
       <div className="foliage foliage--left" aria-hidden />
       <div className="foliage foliage--right" aria-hidden />
 
-      <h1 className="logo">
-        <span>Forever</span>
-        <span>Home</span>
+      <h1 className="logo logo--one">
+        <span>Hibatat</span>
       </h1>
 
       <div className="menu__world">
@@ -71,7 +74,7 @@ export function MainMenu() {
           onFocus={() => setSel(0)}
           onClick={items[0].go}
         >
-          <i /> Start Game <i />
+          <i /> {items[0].label} <i />
         </button>
       </div>
 
@@ -123,14 +126,16 @@ export function HowTo() {
       <Panel className="prose sheet">
         <h2>How to play</h2>
         <ol>
-          <li><b>Explore.</b> Each zone has three regions. Moving costs <b>⚡ energy</b> — more on sand, mud, ice and slopes, and more when your pack is heavy. Make camp to recover.</li>
-          <li><b>Play activities.</b> Activities happen in a specific region. Some are timed, some have a goal, some are relaxed.</li>
-          <li><b>Earn points</b> and spend them at the Restoration Station. Prices rise when the planet's stock runs low.</li>
-          <li><b>Restore.</b> Give materials to tasks here or one route away. Restored facilities start supplying the whole planet.</li>
-          <li><b>Read the world.</b> Seasons change routes and terrain. Pollution travels downstream and on currents, building pressure until something breaks — that's where incidents come from.</li>
-          <li><b>Build the Forever Home</b> once every zone has bloomed at least once.</li>
+          <li><b>Choose a continent.</b> Once you start its games you stay there until it's saved: every mini-game won and every continent task done with the exact materials it asks for. Then you can travel on (it costs <b>⚡ energy</b>).</li>
+          <li><b>Play mini-games</b> to earn points. Losing any mini-game costs a heart.</li>
+          <li><b>Beat the task clock.</b> Each continent has 3 tasks, one at a time. Each asks for a number of one material, with a time limit set by how many and how pricey they are. Run out of time and you lose a heart, and a new task takes its place.</li>
+          <li><b>SOS.</b> Struggling? Send an SOS to one Iba. Someone can call you too: you may leave your continent — even mid-game — with no heart lost, and your own task clock pauses until you return.</li>
+          <li><b>Double or Nothing.</b> Now and then you're offered a coin flip on all your points: win and they double, lose and they're gone. Decline to keep them.</li>
+          <li><b>Shop smart.</b> The Shop shows 3 random materials and restocks every 45 seconds. Not what you need? Use <b>🔁 Ask to barter</b> in the Team chat. Another Iba may swap it for one of your materials or some points.</li>
+          <li><b>Read the world.</b> Pollution travels downstream and on currents, building pressure until something breaks — that's where incidents come from.</li>
+          <li><b>Save every region.</b> A region is 100% when all its mini-games are won and its 3 tasks are done. Saving one gives +50 points and +1 💚, frees you to travel, and it stays saved for good. Save all six and Earth is 100% restored — you win. Progress saves automatically — choose Continue on the menu to pick up where you left off.</li>
         </ol>
-        <p className="muted">Hearts: failing a timed challenge costs one; a flawless run earns one. Downed Ibas can be revived by a friend's heart within 15 seconds.</p>
+        <p className="muted">Hearts: losing a mini-game or a task clock costs one; a flawless timed run earns one. Downed Ibas can be revived by a friend's heart within 15 seconds.</p>
         <p className="muted">The other Ibas in this prototype are simulated players, marked 🤖.</p>
         <button className="btn btn--gold" onClick={() => dispatch({ type: 'nav', screen: 'menu' })}>Back</button>
       </Panel>
@@ -166,13 +171,11 @@ export function CharacterSelect() {
   return (
     <div className="screen select">
       <Space />
-      <h2 className="screen-title">Choose your Iba</h2>
-      <p className="screen-sub">Same abilities, different souls. Pick the one that feels like you.</p>
       <div className="select__stage">
         <div className="select__hero">
           {chosen ? (
             <>
-              <Iba id={chosen.id} size={230} mood="celebrate" />
+              <Iba id={chosen.id} size={290} mood="celebrate" />
               <h3>{chosen.name}</h3>
               <p>{chosen.personality}</p>
             </>
@@ -180,18 +183,23 @@ export function CharacterSelect() {
             <p className="muted">Tap an Iba to meet them.</p>
           )}
         </div>
-        <div className="select-grid">
-          {IBAS.map((i) => (
-            <button key={i.id} className={`select-card ${state.me === i.id ? 'is-chosen' : ''}`} onClick={() => dispatch({ type: 'pick', iba: i.id })}>
-              <Iba id={i.id} size={104} mood={state.me === i.id ? 'happy' : 'idle'} />
-              <strong>{i.name}</strong>
-            </button>
-          ))}
+        {/* Title, cards and buttons share one left edge: the edge of the cards. */}
+        <div className="select__main">
+          <h2 className="screen-title">Choose your Iba</h2>
+          <p className="screen-sub">Same abilities, different souls. Pick the one that feels like you.</p>
+          <div className="select-grid">
+            {IBAS.map((i) => (
+              <button key={i.id} className={`select-card ${state.me === i.id ? 'is-chosen' : ''}`} onClick={() => dispatch({ type: 'pick', iba: i.id })}>
+                <Iba id={i.id} size={140} mood={state.me === i.id ? 'happy' : 'idle'} />
+                <strong>{i.name}</strong>
+              </button>
+            ))}
+          </div>
+          <div className="row">
+            <button className="btn btn--ghost" onClick={() => dispatch({ type: 'nav', screen: 'menu' })}>Back</button>
+            <button className="btn btn--gold btn--lg" disabled={!state.me} onClick={() => dispatch({ type: 'nav', screen: 'lobby' })}>To the lobby</button>
+          </div>
         </div>
-      </div>
-      <div className="row">
-        <button className="btn btn--ghost" onClick={() => dispatch({ type: 'nav', screen: 'menu' })}>Back</button>
-        <button className="btn btn--gold btn--lg" disabled={!state.me} onClick={() => dispatch({ type: 'nav', screen: 'lobby' })}>To the lobby</button>
       </div>
     </div>
   );

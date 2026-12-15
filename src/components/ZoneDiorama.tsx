@@ -1,14 +1,13 @@
 import type { ReactNode } from 'react';
 import type { GameState, ZoneId } from '../game/types';
 import { ZONES } from '../data/content';
-import { REGIONS, WILDLIFE, regionsOf, type Weather } from '../data/world';
-import { zoneProgress } from '../game/helpers';
+import { type Weather } from '../data/world';
 import { localSeason } from '../game/world';
+import { regionProgress, stepsLeft } from '../game/store';
 import {
   Acacia, BearTrap, Bones, Boat, Boulder, Box, Elephant, Excavator, Fern, Gazelle, Iceberg, LogTruck, Pagoda, Penguin, Pine, PowerCell, Rock,
   Scatter, Seal, SeedVault, Smoke, SolarArray, Stump, Trash, Tree, Turbine, WaterTower, mix, pts, shade, type Pt,
 } from './lowpoly';
-import { facilityOnline } from '../game/world';
 
 // One zone, presented as a floating-island diorama: a faceted top, a grassy (or icy) lip and a
 // tapering rock base. Everything on top is keyed to the zone's restoration.
@@ -16,7 +15,6 @@ import { facilityOnline } from '../game/world';
 const W = 800, H = 640, CX = 400, CY = 286, RX = 344, RY = 166, N = 22;
 /** Props are drawn a touch larger than the island grid, like a diorama. */
 const FS = 1.14;
-const fx = ([x, y]: Pt): Pt => [CX + (x - CX) * FS, CY + 12 + (y - CY - 12) * FS];
 
 /** Rim points with a gentle deterministic wobble; index 0 is the right edge, going clockwise (front = lower half). */
 const RIM: Pt[] = Array.from({ length: N }, (_, i) => {
@@ -43,16 +41,6 @@ const LOOK: Record<ZoneId, Look> = {
   africa: { top: ['#e2ae4e', '#b2d25c'], lip: ['#c79a44', '#8cbf4a'], rock: '#a56a40', icon: '☀️' },
   oceania: { top: ['#b9824e', '#58b24e'], lip: ['#6f9a44', '#4aa83e'], rock: '#93603e', icon: '🌳' },
   antarctica: { top: ['#dcebf3', '#f5fbff'], lip: ['#bfe0f0', '#d9effa'], rock: '#7fb8d8', water: [1, 10], waterColor: ['#3f86b8', '#4fb3e6'], icon: '❄️' },
-};
-
-/** Where each region sits on the diorama. */
-const SPOT: Record<string, Pt> = {
-  'am-delta': [300, 330], 'am-reef': [560, 400], 'am-deep': [690, 330],
-  'as-city': [220, 230], 'as-landfill': [560, 280], 'as-river': [260, 390],
-  'eu-works': [430, 250], 'eu-river': [560, 380], 'eu-hills': [230, 300],
-  'af-village': [360, 240], 'af-dunes': [600, 340], 'af-oasis': [280, 380],
-  'oc-clearcut': [420, 360], 'oc-canopy': [250, 240], 'oc-mangrove': [620, 380],
-  'an-station': [600, 260], 'an-colony': [330, 330], 'an-shelf': [470, 420],
 };
 
 function Island({ zone, p, children }: { zone: ZoneId; p: number; children: ReactNode }) {
@@ -274,15 +262,15 @@ function Dressing({ zone, p }: { zone: ZoneId; p: number }) {
   );
 }
 
-/** Restoration made visible: each zone's facility appears, in Iba tech, once it is running. */
+/** Restoration made visible: each zone's Iba tech appears once the region is saved. */
 function Facility({ zone, s }: { zone: ZoneId; s: GameState }) {
   switch (zone) {
-    case 'oceania': return facilityOnline(s, 'oc-forest') ? <SeedVault x={610} y={330} s={1.3} /> : null;
-    case 'africa': return facilityOnline(s, 'af-pump') ? <SolarArray x={540} y={350} s={1.2} /> : null;
-    case 'antarctica': return facilityOnline(s, 'an-station') ? <SolarArray x={470} y={300} s={1} panels={1} /> : null;
-    case 'asia': return facilityOnline(s, 'as-landfill') ? <g><PowerCell x={470} y={360} s={1.3} /><PowerCell x={510} y={372} s={1.1} /></g> : null;
-    case 'europe': return facilityOnline(s, 'eu-plant') ? <g><PowerCell x={520} y={300} s={1.2} /><SolarArray x={300} y={380} s={0.9} panels={1} /></g> : null;
-    case 'americas': return facilityOnline(s, 'am-reef') ? <g><PowerCell x={640} y={330} s={1.1} /><SolarArray x={170} y={380} s={0.9} panels={1} /></g> : null;
+    case 'oceania': return s.zones[zone].reachedFull ? <SeedVault x={610} y={330} s={1.3} /> : null;
+    case 'africa': return s.zones[zone].reachedFull ? <SolarArray x={540} y={350} s={1.2} /> : null;
+    case 'antarctica': return s.zones[zone].reachedFull ? <SolarArray x={470} y={300} s={1} panels={1} /> : null;
+    case 'asia': return s.zones[zone].reachedFull ? <g><PowerCell x={470} y={360} s={1.3} /><PowerCell x={510} y={372} s={1.1} /></g> : null;
+    case 'europe': return s.zones[zone].reachedFull ? <g><PowerCell x={520} y={300} s={1.2} /><SolarArray x={300} y={380} s={0.9} panels={1} /></g> : null;
+    case 'americas': return s.zones[zone].reachedFull ? <g><PowerCell x={640} y={330} s={1.1} /><SolarArray x={170} y={380} s={0.9} panels={1} /></g> : null;
   }
 }
 
@@ -298,8 +286,9 @@ function Weather({ weather }: { weather: Weather }) {
   if (weather === 'clear') return null;
   const x = 640, y = 90;
   if (weather === 'heat') {
+    // The sun holds still in its corner of the sky.
     return (
-      <g className="lp-pulse">
+      <g>
         <circle cx={x} cy={y} r={22} fill="#ffcf5c" />
         {Array.from({ length: 8 }, (_, i) => {
           const a = (i / 8) * Math.PI * 2;
@@ -323,15 +312,76 @@ interface Props {
   state: GameState;
   zone: ZoneId;
   meId: string;
-  onRegion: (regionId: string) => void;
+  onEnter: () => void;
 }
 
 /** The zoomed-in view of a single zone, as a floating island. */
-export function ZoneDiorama({ state, zone, meId, onRegion }: Props) {
-  const p = zoneProgress(state.zones[zone]);
+/**
+ * Zones with a painted island: the artwork replaces the drawn island (and its floating rocks, which the
+ * painting has its own of). Placed in the same 800×640 frame, over the same island footprint.
+ */
+type IslandArt = {
+  src: string; x: number; y: number; w: number; h: number;
+  /** Where smoke keeps rising from the painting's plumes (frame units). */
+  smoke?: [number, number][];
+  /** Where the zone marker sits on the island, as % of the frame. */
+  pin?: { left: number; top: number };
+};
+const ISLAND_ART: Partial<Record<ZoneId, IslandArt>> = {
+  americas: {
+    src: '/games/americas/island.webp', x: 20, y: 130, w: 760, h: 760 / 1.5306,
+    smoke: [[318, 152], [282, 206], [588, 160]],
+    pin: { left: 50, top: 43.5 },
+  },
+  africa: {
+    src: '/games/africa/island.webp', x: 2, y: 150, w: 736, h: 736 / 1.5953,
+    pin: { left: 48.5, top: 43.5 },
+  },
+  asia: {
+    src: '/games/asia/island.webp', x: 20, y: 168, w: 760, h: 760 / 1.7716,
+    smoke: [[372, 186], [560, 184]],
+    pin: { left: 47, top: 50 },
+  },
+  antarctica: {
+    src: '/games/antarctica/island.webp', x: 20, y: 190, w: 760, h: 760 / 1.9184,
+    pin: { left: 39, top: 43 },
+  },
+  oceania: {
+    src: '/games/oceania/island.webp', x: 20, y: 185, w: 760, h: 760 / 1.8699,
+    pin: { left: 52, top: 44 },
+  },
+  europe: {
+    src: '/games/europe/island.webp', x: 30, y: 112, w: 740, h: 740 / 1.4325,
+    pin: { left: 56, top: 54 },
+  },
+};
+
+/** Low-poly puffs that keep drifting up and away from a painted plume, so the smoke never just stops. */
+function SmokePuffs({ at }: { at: [number, number][] }) {
+  const PUFFS = 4;
+  return (
+    <g className="dio-smoke" aria-hidden>
+      <defs>
+        <filter id="dio-smoke-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" /></filter>
+      </defs>
+      {at.flatMap(([x, y], i) => Array.from({ length: PUFFS }, (_, k) => (
+        <g key={`${i}-${k}`} transform={`translate(${x} ${y})`}>
+          <g className="dio-smoke__puff" filter="url(#dio-smoke-soft)" style={{ animationDelay: `${-(k * 4.4) / PUFFS - i * 0.7}s` }}>
+            {/* Colours sampled from the painted smoke: a shaded underside and a lit top. */}
+            <polygon points="-14,-4 -8,-13 4,-15 14,-7 15,5 6,13 -7,13 -15,5" fill="#a99fac" />
+            <polygon points="-8,-13 4,-15 14,-7 2,-3 -6,-4" fill="#c4bcc6" />
+          </g>
+        </g>
+      )))}
+    </g>
+  );
+}
+
+export function ZoneDiorama({ state, zone, meId, onEnter }: Props) {
+  const p = regionProgress(state, zone);
   const me = state.players.find((x) => x.id === meId)!;
   const ls = localSeason(state, zone);
-  const pct = (raw: Pt) => { const q = fx(raw); return { left: `${(q[0] / W) * 100}%`, top: `${(q[1] / H) * 100}%` }; };
+  const art = ISLAND_ART[zone];
   return (
     <div className="diorama" key={zone}>
       <svg viewBox={`0 0 ${W} ${H}`} className="diorama__svg" aria-label={`${ZONES[zone].name} diorama`}>
@@ -342,10 +392,16 @@ export function ZoneDiorama({ state, zone, meId, onRegion }: Props) {
           <polygon points={pts([[660, 190], [752, 196], [734, 206], [676, 204]])} fill="#e8edf2" />
         </g>
         <Weather weather={ls.weather} />
-        {[[70, 420, 1.3], [740, 430, 1.1], [120, 560, 0.9], [690, 560, 1.2], [40, 300, 0.8], [770, 330, 0.9]].map(([x, y, k], i) => (
+        {!art && [[70, 420, 1.3], [740, 430, 1.1], [120, 560, 0.9], [690, 560, 1.2], [40, 300, 0.8], [770, 330, 0.9]].map(([x, y, k], i) => (
           <g key={i} className="lp-float" style={{ animationDelay: `${i * 0.7}s` }}><Boulder x={x} y={y} s={k} c={zone === 'antarctica' ? '#cfe6f2' : '#8f8a84'} /></g>
         ))}
         <g className="diorama__float">
+          {art ? (
+            <>
+              {art.smoke && <SmokePuffs at={art.smoke} />}
+              <image href={art.src} x={art.x} y={art.y} width={art.w} height={art.h} preserveAspectRatio="xMidYMid meet" />
+            </>
+          ) : (
           <Island zone={zone} p={p}>
             <g transform={`translate(${CX} ${CY + 12}) scale(${FS}) translate(${-CX} ${-CY - 12})`}>
               <Dressing zone={zone} p={p} />
@@ -353,28 +409,28 @@ export function ZoneDiorama({ state, zone, meId, onRegion }: Props) {
               <Ruins zone={zone} p={p} />
               <Facility zone={zone} s={state} />
             </g>
-            {state.incidents.active[zone] && <ellipse cx={CX} cy={CY} rx={RX * 0.9} ry={RY * 0.9} fill="#ff5a3c" opacity={0.14} className="lp-pulse" />}
           </Island>
+          )}
         </g>
       </svg>
 
       <div className="diorama__float diorama__layer">
-        {regionsOf(zone).map((r) => {
-          const who = state.players.filter((x) => x.zone === zone && x.region === r.id);
-          const wild = WILDLIFE.filter((w) => state.world.wildlife[w.id]?.region === r.id && !['gazelles', 'penguins'].includes(w.id));
+        {(() => {
+          const left = stepsLeft(state, zone);
+          const who = state.players.filter((x) => x.zone === zone);
           return (
-            <button key={r.id} className={`dio-region ${me.region === r.id && me.zone === zone ? 'is-here' : ''}`} style={pct(SPOT[r.id])} onClick={() => onRegion(r.id)} title={r.hazard}>
+            // Just the Ibas standing on the island (you included); the name and steps live in the banner and card.
+            <button
+              className={`dio-zone ${me.zone === zone ? 'is-here' : ''}`} onClick={onEnter}
+              style={art?.pin ? { left: `${art.pin.left}%`, top: `${art.pin.top}%` } : undefined}
+              aria-label={`${ZONES[zone].name}: ${left ? `${left} step${left > 1 ? 's' : ''} left` : 'region saved'}`}
+            >
               <span className="dio-region__who">
                 {who.map((x) => <img key={x.id} src={`/ibas/${x.iba}.png`} alt={x.id} className={x.downedAt ? 'is-down' : ''} />)}
-                {wild.map((w) => <i key={w.id}>{w.icon}</i>)}
-              </span>
-              <span className="dio-region__pin">
-                <b>{r.name}</b>
-                <small>{r.danger === 'hazard' ? '⚠ ' : ''}{REGIONS.find((x) => x.id === r.id)!.elevation}</small>
               </span>
             </button>
           );
-        })}
+        })()}
       </div>
     </div>
   );

@@ -1,5 +1,3 @@
-import type { FactionId, GearId } from '../data/world';
-
 export type ZoneId = 'americas' | 'asia' | 'africa' | 'oceania' | 'antarctica' | 'europe';
 
 export type MaterialId = 'seeds' | 'filters' | 'recyclers' | 'neutralisers' | 'parts' | 'habitat';
@@ -22,7 +20,6 @@ export interface Player {
   downedAt: number | null;
   region: string;
   energy: number;
-  gear: GearId[];
   restingUntil: number | null;
 }
 
@@ -34,6 +31,22 @@ export interface RestorationTask {
   required: number;
   contributed: number;
   origin: 'base' | 'incident';
+  /** Seconds allowed once the task's clock starts (base tasks only). */
+  limitS?: number;
+  /** When the clock runs out; null until it's this task's turn on your chosen continent. */
+  deadline?: number | null;
+}
+
+/** An Iba calling for help: one chosen Iba may leave their continent to come. */
+export interface SosCall {
+  id: number;
+  from: string;
+  to: string;
+  zone: ZoneId;
+  at: number;
+  status: 'open' | 'accepted' | 'declined' | 'expired' | 'done';
+  /** How many more things a simulated helper will do before heading home. */
+  helpLeft: number;
 }
 
 export interface ZoneState {
@@ -74,9 +87,11 @@ export interface ChatMessage {
   at: number;
   /** Player id, or null for system notices such as resource exchanges. */
   from: string | null;
-  kind: 'text' | 'preset' | 'emoji' | 'help' | 'system';
+  kind: 'text' | 'preset' | 'emoji' | 'help' | 'system' | 'barter';
   text: string;
   zone?: ZoneId;
+  /** A barter ask: one of `need` wanted, in exchange for one `give` (or `points` when give is null). */
+  barter?: { need: MaterialId; give: MaterialId | null; points: number; open: boolean };
 }
 
 export interface ActivityRequest {
@@ -97,6 +112,8 @@ export interface TradeOffer {
   give: { material: MaterialId; qty: number };
   /** null makes the offer a gift. */
   want: { material: MaterialId; qty: number } | null;
+  /** Points the receiver pays for `give` instead of a material. */
+  points?: number;
   createdAt: number;
   status: 'open' | 'accepted' | 'declined' | 'failed';
 }
@@ -114,11 +131,8 @@ export interface Incident {
   cause: string;
 }
 
-/** The three major rule changes. Only one may be active at a time. */
-export type MajorEvent =
-  | { kind: 'resourceShift'; material: MaterialId; until: number; claimed: string[] }
-  | { kind: 'shiftingEarth'; closed: [ZoneId, ZoneId][]; opened: [ZoneId, ZoneId][]; until: number }
-  | { kind: 'greatExchange'; moves: { player: string; from: ZoneId; to: ZoneId }[]; until: number };
+/** The major rule change: a temporary shortage of one material. */
+export type MajorEvent = { kind: 'resourceShift'; material: MaterialId; until: number; claimed: string[] };
 
 export type MajorEventKind = MajorEvent['kind'];
 
@@ -130,16 +144,6 @@ export interface Banner {
   at: number;
 }
 
-export interface Caravan {
-  zone: ZoneId;
-  /** Set while sailing. */
-  to: ZoneId | null;
-  departAt: number;
-  arriveAt: number;
-  stalled: string | null;
-  goods: Partial<Record<MaterialId, number>>;
-}
-
 /** The planet's own simulation: runs whether or not anyone is watching. */
 export interface WorldState {
   season: number;
@@ -148,8 +152,6 @@ export interface WorldState {
   /** Pressure delivered along each flow on the last ecology tick, for display. */
   flowNow: number[];
   stock: Record<MaterialId, number>;
-  standing: Record<FactionId, number>;
-  caravan: Caravan;
   wildlife: Record<string, { zone: ZoneId; region: string }>;
   lastIncidentAt: number;
 }
@@ -164,8 +166,9 @@ export interface GameState {
   activeActivity: string | null;
   startedAt: number | null;
   now: number;
-  home: Inventory;
   homeBuilt: boolean;
+  /** Why the game ended: Earth restored, the 20-minute clock ran out, or every Iba was downed. */
+  endReason: 'restored' | 'time' | 'downed' | null;
   log: LogEntry[];
   chat: ChatMessage[];
   requests: ActivityRequest[];
@@ -174,6 +177,17 @@ export interface GameState {
   incidents: { active: Partial<Record<ZoneId, Incident>> };
   events: { nextAt: number; queue: MajorEventKind[]; active: MajorEvent | null; count: number };
   banners: Banner[];
+  /** Mini-games the player has completed at least once this session (activity ids). */
+  cleared: string[];
+  /** The continent you chose: you can't travel elsewhere until its games and tasks are done. */
+  lockedZone: ZoneId | null;
+  /** The shop only shows a few random materials at a time, restocking on a timer. */
+  shop: { offer: MaterialId[]; nextAt: number };
+  /** Double or Nothing: a pending offer (offerAt), when the next comes, and the last outcome to show. */
+  gamble: { offerAt: number | null; nextAt: number; result: { win: boolean; before: number; at: number } | null };
+  sos: SosCall[];
+  /** Answering an SOS: away from your chosen continent, whose task clock is paused since `since`. */
+  helping: { sos: number; zone: ZoneId; since: number } | null;
   world: WorldState;
   settings: { sound: boolean; reducedMotion: boolean };
 }

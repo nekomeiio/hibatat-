@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 import type { Action } from './store';
-import { acceptedBy, allZonesFull, canReach, neighbours, shortage, zoneProgress } from './store';
+import { acceptedBy, allZonesFull, canReach, neighbours, shortage, sosHelper, zoneProgress } from './store';
 import type { GameState, MaterialId, Player } from './types';
-import { ACTIVITIES, MATERIAL_IDS, ZONE_IDS } from '../data/content';
-import { BOT_PLAY_CHANCE, BOT_TICK_MS, COOP_MAX, HOME_REQUIREMENT, MATERIAL_PRICE, REVIVE_WINDOW_MS } from '../data/balance';
-import { price, travelCost } from './world';
+import { ACTIVITIES, MATERIAL_IDS, ZONES, ZONE_IDS } from '../data/content';
+import { BOT_PLAY_CHANCE, BOT_TICK_MS, COOP_MAX, MATERIAL_PRICE, REVIVE_WINDOW_MS } from '../data/balance';
+import { capacity, carried, price, travelCost } from './world';
+import { MATERIALS } from '../data/content';
+import { MATERIAL_WEIGHT } from '../data/world';
 
 const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
 const later = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
@@ -13,39 +15,45 @@ const later = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 const neededBy = (s: GameState, bot: Player): MaterialId[] => [
   ...new Set(
     ZONE_IDS.filter((z) => canReach(s, bot.zone, z)).flatMap((z) =>
-      s.zones[z].tasks.filter((t) => t.contributed < t.required).map((t) => t.material),
+      s.zones[z].tasks.filter((t) => t.origin === 'incident' && t.contributed < t.required).map((t) => t.material),
     ),
   ),
 ];
 
 /** One local simulated Iba's turn. Returns at most one action. */
 function botTurn(s: GameState, bot: Player): Action | null {
+  const me0 = s.players.find((p) => !p.isBot)!;
+  const calling = s.sos.some((x) => x.from === bot.id && (x.status === 'open' || x.status === 'accepted'));
+  const meBusy = s.sos.some((x) => x.to === me0.id && x.status === 'open') || !!s.helping;
   if (bot.downedAt) {
+    // Crying: call you for help.
+    if (!calling && !meBusy && bot.zone !== me0.zone && Math.random() < 0.25) return { type: 'sendSos', from: bot.id, to: me0.id };
     // After the revive window, a bot attempts its recovery challenge.
     return s.now - bot.downedAt > REVIVE_WINDOW_MS && Math.random() < 0.3 ? { type: 'recover', player: bot.id } : null;
   }
+
+  // Answering your SOS: lend a hand on your continent.
+  const helpingYou = s.sos.find((x) => x.to === bot.id && x.from === me0.id && x.status === 'accepted' && x.helpLeft > 0 && bot.zone === x.zone);
+  if (helpingYou && Math.random() < 0.6) return { type: 'sosHelp', id: helpingYou.id };
+  // Now and then an Iba struggling with its games calls you.
+  if (!calling && !meBusy && bot.zone !== me0.zone && s.screen !== 'end' && Math.random() < 0.004) return { type: 'sendSos', from: bot.id, to: me0.id };
 
   const downedHere = s.players.find((p) => p.downedAt && p.id !== bot.id && p.zone === bot.zone);
   if (downedHere && bot.hearts >= 2 && Math.random() < 0.6) return { type: 'giveHeart', from: bot.id, to: downedHere.id };
 
   const scarce = shortage(s);
-  if (allZonesFull(s)) {
-    const need = MATERIAL_IDS.filter((m) => s.home[m] < HOME_REQUIREMENT[m]);
-    const have = need.find((m) => bot.inventory[m] > 0);
-    if (have) return { type: 'contributeHome', player: bot.id, material: have };
-    const buy = need.find((m) => m !== scarce && s.world.stock[m] >= 1 && bot.points >= price(s, m));
-    if (buy) return { type: 'buy', player: bot.id, material: buy };
-  } else {
+  if (!allZonesFull(s)) {
     const open = ZONE_IDS.filter((z) => canReach(s, bot.zone, z)).flatMap((z) =>
-      s.zones[z].tasks.filter((t) => t.contributed < t.required).map((t) => ({ zone: z, task: t })),
+      // Continent tasks are only ever filled by you; simulated Ibas pitch in on incidents.
+      s.zones[z].tasks.filter((t) => t.origin === 'incident' && t.contributed < t.required).map((t) => ({ zone: z, task: t })),
     );
     const usable = open.find((o) => bot.inventory[o.task.material] > 0);
     if (usable) return { type: 'contribute', player: bot.id, zone: usable.zone, task: usable.task.id };
     const affordable = neededBy(s, bot).filter((m) => m !== scarce && s.world.stock[m] >= 1 && bot.points >= price(s, m));
     if (affordable.length) return { type: 'buy', player: bot.id, material: pick(affordable) };
 
-    // Drift towards zones that still need help.
-    if (Math.random() < 0.05) {
+    // Drift towards zones that still need help — unless it's here answering your SOS.
+    if (Math.random() < 0.05 && sosHelper(s) !== bot.id) {
       const options = neighbours(s.routes, bot.zone).filter((z) => travelCost(s, bot, z) <= bot.energy);
       if (!options.length) return null;
       const needier = options.filter((z) => zoneProgress(s.zones[z]) < 1);
@@ -78,6 +86,14 @@ function botTurn(s: GameState, bot: Player): Action | null {
     }
   }
 
+  // Ask in chat for something it needs that you're carrying, offering a spare or points.
+  if (Math.random() < 0.03 && !s.chat.some((c) => c.barter?.open && c.from !== me.id)) {
+    const need = neededBy(s, bot).filter((m) => me.inventory[m] > 0 && bot.inventory[m] === 0);
+    const spare = MATERIAL_IDS.filter((m) => bot.inventory[m] >= 1 && !neededBy(s, bot).includes(m));
+    const m = need.length ? pick(need) : null;
+    if (m && (spare.length || bot.points >= MATERIAL_PRICE[m])) return { type: 'barter', from: bot.id, need: m, give: spare.length ? pick(spare) : null };
+  }
+
   if (Math.random() < BOT_PLAY_CHANCE) {
     const act = pick(ACTIVITIES.filter((a) => a.zone === bot.zone));
     return { type: 'activityResult', player: bot.id, activity: act.id, success: Math.random() < 0.8 };
@@ -88,8 +104,6 @@ function botTurn(s: GameState, bot: Player): Action | null {
 const REPLIES = ['Sounds good!', 'Hmm, interesting…', 'I’m a bit busy, but I’ll look!', 'Good idea 🌱', 'Ha! 😂', 'Let’s do it!', 'Not sure about that one…'];
 const EVENT_LINES: Record<string, string[]> = {
   resourceShift: ['Uh oh, shortage! Anyone want to trade?', 'I might have some spare to swap…'],
-  shiftingEarth: ['Whoa, the routes moved!', 'My usual path is gone 😮'],
-  greatExchange: ['Where am I?! 😮', 'New zone, new plans.'],
   incident: ['Did you see that warning?', 'Another problem popped up…'],
 };
 
@@ -159,12 +173,46 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
       });
     }
 
+    // Your SOS calls: the Iba you chose answers after a moment.
+    for (const c of s.sos.filter((x) => x.from === me.id && x.status === 'open')) {
+      once(`sos-${c.id}`, later(2000, 5000), () => {
+        const cur = ref.current;
+        const bot = cur.players.find((p) => p.id === c.to)!;
+        const yes = !bot.downedAt && Math.random() < 0.8;
+        dispatch({ type: 'answerSos', id: c.id, accept: yes });
+        dispatch({ type: 'chat', from: bot.id, kind: 'text', text: yes ? `Hang on, coming to ${ZONES[c.zone].name}! 🆘` : 'So sorry — I can’t leave right now 😢' });
+      });
+    }
+
+    // Your barter asks: an Iba who has it (or can get it from their own shop) sends you an offer.
+    for (const c of s.chat.filter((x) => x.from === me.id && x.barter?.open)) {
+      once(`barter-${c.id}`, later(2000, 4500), () => {
+        const cur = ref.current;
+        const b = c.barter!;
+        const msg = cur.chat.find((x) => x.id === c.id);
+        if (!msg?.barter?.open) return;
+        const live = cur.players.filter((p) => p.isBot && !p.downedAt);
+        const holder = live.find((p) => p.inventory[b.need] > 0);
+        const buyer = holder ? null : live.find((p) => shortage(cur) !== b.need && cur.world.stock[b.need] >= 1 && p.points >= price(cur, b.need) && carried(p) + MATERIAL_WEIGHT[b.need] <= capacity(p));
+        const bot = holder ?? buyer;
+        dispatch({ type: 'closeBarter', msg: c.id });
+        if (!bot) {
+          const any = pick(live);
+          if (any) dispatch({ type: 'chat', from: any.id, kind: 'text', text: `Nobody has ${MATERIALS[b.need].icon} spare right now — try again in a bit.` });
+          return;
+        }
+        if (buyer) dispatch({ type: 'buy', player: buyer.id, material: b.need });
+        dispatch({ type: 'offerTrade', from: bot.id, to: me.id, give: { material: b.need, qty: 1 }, want: b.give ? { material: b.give, qty: 1 } : null, points: b.give ? undefined : b.points });
+        dispatch({ type: 'chat', from: bot.id, kind: 'text', text: buyer ? `My shop has ${MATERIALS[b.need].icon} — sent you an offer 🤝` : `I've got ${MATERIALS[b.need].icon}! Sent you an offer 🤝` });
+      });
+    }
+
     const lastMine = [...s.chat].reverse().find((c) => c.from === me.id);
     if (lastMine) {
       once(`chat-${lastMine.id}`, later(1500, 3500), () => {
         const cur = ref.current;
         const myZone = cur.players.find((p) => p.id === me.id)!.zone;
-        if (lastMine.kind === 'help') return; // activity requests are answered above
+        if (lastMine.kind === 'help' || lastMine.kind === 'barter') return; // answered above
         if (lastMine.text === 'Need help here!') {
           const helper = cur.players.find((p) => p.isBot && !p.downedAt && neighbours(cur.routes, p.zone).includes(myZone));
           if (helper && travelCost(cur, helper, myZone) <= helper.energy) {
@@ -190,5 +238,5 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
         if (b) dispatch({ type: 'chat', from: b.id, kind: 'text', text: pick(EVENT_LINES[lastBanner.kind]) });
       });
     }
-  }, [state.requests, state.trades, state.chat, state.banners, running, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.requests, state.trades, state.chat, state.banners, state.sos, running, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 }

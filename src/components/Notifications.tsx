@@ -9,8 +9,6 @@ const MAX_VISIBLE = 2;
 
 const ICON: Record<Banner['kind'], string> = {
   resourceShift: '🏜️',
-  shiftingEarth: '🌋',
-  greatExchange: '🌀',
   incident: '⚠️',
   eventEnd: '🌤️',
   season: '🍃',

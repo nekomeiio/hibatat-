@@ -44,7 +44,7 @@ export const zoneProgress = (z: ZoneState) => {
 export const neighbours = (routes: GameState['routes'], zone: ZoneId): ZoneId[] =>
   routes.flatMap(([a, b]) => (a === zone ? [b] : b === zone ? [a] : []));
 
-export const sameRoute = (a: [ZoneId, ZoneId], b: [ZoneId, ZoneId]) =>
-  (a[0] === b[0] && a[1] === b[1]) || (a[0] === b[1] && a[1] === b[0]);
-
 export const capName = (id: string) => id[0].toUpperCase() + id.slice(1);
+
+/** After loading a save, keep new ids above every id already in it. */
+export const bumpSeq = (n: number) => { seq = Math.max(seq, n); };

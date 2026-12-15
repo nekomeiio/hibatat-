@@ -1,13 +1,14 @@
 import { createContext, useContext } from 'react';
 import type { ChatMessage, CoopSession, GameState, TradeOffer, IbaId, Inventory, MajorEventKind, MaterialId, Player, ZoneId, ZoneState } from './types';
-import { ACTIVITIES, IBAS, MATERIAL_IDS, START_ROUTES, ZONE_IDS, ZONES, MATERIALS } from '../data/content';
+import { ACTIVITIES, IBAS, MATERIAL_IDS, START_ROUTES, ZONE_IDS, ZONES, MATERIALS, taskLimitS } from '../data/content';
 import {
-  COOP_FULL_SHARE, COOP_MAX, HOME_REQUIREMENT, REVIVE_WINDOW_MS, STARTING_HEARTS, STARTING_POINTS, TASK_SCALE,
+  GAMBLE_ANSWER_MS, GAMBLE_FIRST_MS, GAMBLE_GAP_MS, SOS_BOT_HELP, SOS_TTL_MS,
+  COOP_FULL_SHARE, COOP_MAX, MATERIAL_PRICE, SESSION_TARGET_MS, REVIVE_WINDOW_MS, SHOP_ROLL_MS, SHOP_SLOTS, STARTING_HEARTS, STARTING_POINTS, TASKS_PER_ZONE,
 } from '../data/balance';
-import { capName, log, neighbours, nextId, shuffle, system, updatePlayer, zoneProgress } from './helpers';
+import { banner, between, capName, log, neighbours, nextId, shuffle, system, updatePlayer, zoneProgress } from './helpers';
 import { direct, initialDirector, resolveIncident, spawnIncident, startEvent } from './events';
-import { capacity, carried, caravanPrice, initialWorld, landingRegion, price, regionCost, shiftStanding, stepWorld, travelCost } from './world';
-import { GEAR, MATERIAL_WEIGHT, regionById, type GearId } from '../data/world';
+import { capacity, carried, initialWorld, landingRegion, price, regionCost, stepWorld, travelCost } from './world';
+import { MATERIAL_WEIGHT, regionById } from '../data/world';
 import { ENERGY_REGEN, MAX_ENERGY, REST_REGEN, SEASON_MS } from '../data/balance';
 
 export { neighbours, shuffle, zoneProgress };
@@ -15,13 +16,17 @@ export { neighbours, shuffle, zoneProgress };
 export const emptyInventory = (): Inventory =>
   Object.fromEntries(MATERIAL_IDS.map((m) => [m, 0])) as Inventory;
 
+const newTask = (t: ZoneDefTask) => ({ ...t, contributed: 0, origin: 'base' as const, limitS: taskLimitS(t), deadline: null });
+type ZoneDefTask = (typeof ZONES)[ZoneId]['tasks'][number];
+
+/** Each continent draws a few tasks at random from its pool. */
 const freshZones = (): Record<ZoneId, ZoneState> =>
   Object.fromEntries(
-    ZONE_IDS.map((id) => [
-      id,
-      { id, reachedFull: false, tasks: ZONES[id].baseTasks.map((t) => ({ ...t, required: t.required * TASK_SCALE, contributed: 0, origin: 'base' as const })) },
-    ]),
+    ZONE_IDS.map((id) => [id, { id, reachedFull: false, tasks: shuffle(ZONES[id].tasks).slice(0, TASKS_PER_ZONE).map(newTask) }]),
   ) as Record<ZoneId, ZoneState>;
+
+/** Three random materials for the shop window. */
+const rollShop = (now: number): GameState['shop'] => ({ offer: shuffle(MATERIAL_IDS).slice(0, SHOP_SLOTS), nextAt: now + SHOP_ROLL_MS });
 
 export const initialState = (): GameState => ({
   screen: 'menu',
@@ -33,8 +38,8 @@ export const initialState = (): GameState => ({
   activeActivity: null,
   startedAt: null,
   now: Date.now(),
-  home: emptyInventory(),
   homeBuilt: false,
+  endReason: null,
   log: [],
   chat: [],
   requests: [],
@@ -42,11 +47,18 @@ export const initialState = (): GameState => ({
   coop: null,
   ...initialDirector(Date.now()),
   banners: [],
+  cleared: [],
+  lockedZone: null,
+  shop: rollShop(Date.now()),
+  gamble: { offerAt: null, nextAt: Date.now() + GAMBLE_FIRST_MS, result: null },
+  sos: [],
+  helping: null,
   world: initialWorld(Date.now()),
   settings: { sound: true, reducedMotion: false },
 });
 
 type Qty = { material: MaterialId; qty: number };
+type SosCallStatus = GameState['sos'][number]['status'];
 
 export type Action =
   | { type: 'nav'; screen: GameState['screen'] }
@@ -58,12 +70,9 @@ export type Action =
   | { type: 'closeActivity' }
   | { type: 'activityResult'; player: string; activity: string; success: boolean; bonus?: number; partners?: { id: string; share: number }[]; share?: number }
   | { type: 'buy'; player: string; material: MaterialId }
-  | { type: 'buyCaravan'; player: string; material: MaterialId }
-  | { type: 'buyGear'; player: string; gear: GearId }
   | { type: 'moveRegion'; player: string; region: string }
   | { type: 'rest'; player: string }
   | { type: 'contribute'; player: string; zone: ZoneId; task: string }
-  | { type: 'contributeHome'; player: string; material: MaterialId }
   | { type: 'giveHeart'; from: string; to: string }
   | { type: 'recover'; player: string }
   | { type: 'sendRequest'; player: string; activity: string }
@@ -71,7 +80,15 @@ export type Action =
   | { type: 'startCoop'; request: number }
   | { type: 'cancelRequest'; request: number }
   | { type: 'chat'; from: string; kind: ChatMessage['kind']; text: string }
-  | { type: 'offerTrade'; from: string; to: string; give: Qty; want: Qty | null }
+  | { type: 'offerTrade'; from: string; to: string; give: Qty; want: Qty | null; points?: number }
+  | { type: 'barter'; from: string; need: MaterialId; give: MaterialId | null }
+  | { type: 'acceptBarter'; msg: number; player: string }
+  | { type: 'closeBarter'; msg: number }
+  | { type: 'gamble'; accept: boolean }
+  | { type: 'sendSos'; from: string; to: string }
+  | { type: 'answerSos'; id: number; accept: boolean }
+  | { type: 'sosHelp'; id: number }
+  | { type: 'returnHome' }
   | { type: 'respondTrade'; trade: number; accept: boolean }
   | { type: 'dismissBanner'; id: number }
   | { type: 'forceIncident'; zone?: ZoneId }
@@ -81,7 +98,10 @@ export type Action =
   | { type: 'devRefill' }
   | { type: 'tick'; now: number }
   | { type: 'settings'; patch: Partial<GameState['settings']> }
-  | { type: 'reset' };
+  | { type: 'reset' }
+  | { type: 'openChest'; player: string; material: MaterialId }
+  | { type: 'endGame'; reason: 'time' | 'downed' }
+  | { type: 'load'; state: GameState };
 
 // ---- selectors ----
 
@@ -91,7 +111,6 @@ export const canReach = (s: GameState, from: ZoneId, to: ZoneId) =>
 
 export const allZonesFull = (s: GameState) => ZONE_IDS.every((z) => s.zones[z].reachedFull);
 
-export const homeComplete = (s: GameState) => MATERIAL_IDS.every((m) => s.home[m] >= HOME_REQUIREMENT[m]);
 
 export const ibaName = (iba: IbaId) => IBAS.find((i) => i.id === iba)!.name;
 
@@ -100,25 +119,137 @@ export const mePlayer = (s: GameState) => s.players.find((p) => !p.isBot);
 export const shortage = (s: GameState): MaterialId | null =>
   s.events.active?.kind === 'resourceShift' ? s.events.active.material : null;
 
+/** Mini-games in a region the player hasn't completed yet. Regions without games count as clear. */
+/** The mini-games in a zone the player hasn't won yet. A zone with none left is completed. */
+export const openInZone = (s: GameState, zone: ZoneId) =>
+  ACTIVITIES.filter((a) => a.zone === zone && !s.cleared.includes(a.id));
+/** Continent tasks (not incidents) still to finish. */
+export const tasksLeft = (s: GameState, zone: ZoneId) =>
+  s.zones[zone].tasks.filter((t) => t.origin === 'base' && t.contributed < t.required);
+/** The task whose clock is running: the first unfinished one. */
+export const activeTask = (s: GameState, zone: ZoneId) => tasksLeft(s, zone)[0] ?? null;
+/** Saved: every mini-game won and every continent task done. Only then can you leave it. Once saved, always saved. */
+export const zoneSaved = (s: GameState, zone: ZoneId) =>
+  s.zones[zone].reachedFull || (openInZone(s, zone).length === 0 && tasksLeft(s, zone).length === 0);
+
+/**
+ * A region's completion, 0–1: each mini-game and each continent task is one equal step (a task counts
+ * partly as materials go in). Incidents are extra work and don't pull a saved region back down.
+ */
+export const regionProgress = (s: GameState, zone: ZoneId) => {
+  if (zoneSaved(s, zone)) return 1;
+  const games = ACTIVITIES.filter((a) => a.zone === zone);
+  const tasks = s.zones[zone].tasks.filter((t) => t.origin === 'base');
+  const steps = games.length + tasks.length;
+  const done = games.filter((a) => s.cleared.includes(a.id)).length + tasks.reduce((n, t) => n + Math.min(1, t.contributed / t.required), 0);
+  return steps ? done / steps : 1;
+};
+/** Whole percent for display: never shows 100 until it really is complete, never 99 once it is. */
+export const pct = (p: number) => (p >= 1 ? 100 : Math.min(99, Math.floor(p * 100)));
+/** Earth health: the average of the six regions. */
+export const earthProgress = (s: GameState) => ZONE_IDS.reduce((n, z) => n + regionProgress(s, z), 0) / ZONE_IDS.length;
+/** Steps (games + tasks) still to do in a region. */
+export const stepsLeft = (s: GameState, zone: ZoneId) => (zoneSaved(s, zone) ? 0 : openInZone(s, zone).length + tasksLeft(s, zone).length);
+/** How long an Iba who answered your SOS sticks around to play alongside you. */
+export const SOS_STAY_MS = 5 * 60_000;
+/**
+ * The Iba who answered your SOS and is here with you now, if any. They join your mini-games
+ * automatically until your region is saved, they leave, or their stay is up.
+ */
+export const sosHelper = (s: GameState): string | null => {
+  const me = mePlayer(s);
+  if (!me) return null;
+  const c = [...s.sos].reverse().find((x) => x.from === me.id && (x.status === 'accepted' || x.status === 'done'));
+  const bot = c && s.players.find((p) => p.id === c.to);
+  if (!c || !bot || bot.downedAt || bot.zone !== me.zone || c.zone !== me.zone || s.now - c.at > SOS_STAY_MS || zoneSaved(s, c.zone)) return null;
+  return bot.id;
+};
+
+/** Whether you may travel to a zone: free until you choose a continent, then only once it's saved. */
+export const lockedOut = (s: GameState, zone: ZoneId) => !!s.lockedZone && s.lockedZone !== zone && s.helping?.zone !== zone;
+
 export const acceptedBy = (r: GameState['requests'][number]) =>
   Object.entries(r.responses).filter(([, v]) => v === 'accepted').map(([k]) => k);
 
 // ---- helpers ----
 
-const checkFull = (s: GameState, zone: ZoneId): GameState => {
-  const z = s.zones[zone];
-  if (z.reachedFull || zoneProgress(z) < 1) return s;
-  const next = { ...s, zones: { ...s.zones, [zone]: { ...z, reachedFull: true } } };
-  const msg = allZonesFull(next)
-    ? `${ZONES[zone].name} is fully restored! Every zone has bloomed — the Forever Home can now be built.`
-    : `${ZONES[zone].name} reached 100% restoration!`;
-  return log(next, msg, 'good');
+/** Points and a heart for saving a region, once. */
+export const REGION_REWARD = 50;
+
+/**
+ * Record every region whose mini-games and continent tasks are all done. This is permanent: a saved
+ * region stays at 100% and never has to be replayed, whatever incidents or task swaps happen later.
+ */
+const settleRegions = (s: GameState): GameState => {
+  let next = s;
+  for (const z of ZONE_IDS) {
+    if (next.zones[z].reachedFull || openInZone(next, z).length || tasksLeft(next, z).length) continue;
+    next = { ...next, zones: { ...next.zones, [z]: { ...next.zones[z], reachedFull: true } } };
+    const me = mePlayer(next);
+    if (me) next = updatePlayer(next, me.id, (x) => ({ ...x, points: x.points + REGION_REWARD, hearts: x.hearts + 1 }));
+    next = banner(next, { kind: 'season', title: `${ZONES[z].name} saved!`, body: `All its mini-games and tasks are done. +${REGION_REWARD} points and +1 💚. You're free to travel to the next continent.` });
+    next = log(next, `${ZONES[z].name} saved: 100%. +${REGION_REWARD} points, +1 💚.`, 'good');
+  }
+  // Earth 100% restored: straight to the celebration.
+  if (allZonesFull(next) && !next.homeBuilt) next = log({ ...next, homeBuilt: true, endReason: 'restored', screen: 'end', activeActivity: null, coop: null }, 'Every region is saved — Earth is 100% restored!', 'good');
+  return next;
 };
+const checkFull = (s: GameState, _zone?: ZoneId): GameState => settleRegions(s);
 
 const down = (s: GameState, id: string): GameState => {
   const p = s.players.find((x) => x.id === id)!;
   if (p.hearts > 0 || p.downedAt) return s;
   return log(updatePlayer(s, id, (x) => ({ ...x, downedAt: s.now })), `${ibaName(p.iba)} is downed! Give a heart within 15 s to revive.`, 'warn');
+};
+
+/** Choose a continent: you stay until it's saved. */
+const lockIn = (s: GameState, zone: ZoneId): GameState => {
+  if (s.lockedZone || zoneSaved(s, zone)) return s;
+  return armTasks(log({ ...s, lockedZone: zone }, `You chose ${ZONES[zone].name}. Win its mini-games and finish its tasks before you move on.`, 'info'));
+};
+
+/** Start the clock on the chosen continent's current task, and release you once it's saved. */
+const armTasks = (s: GameState): GameState => {
+  s = settleRegions(s);
+  const z = s.lockedZone;
+  if (!z) return s;
+  if (zoneSaved(s, z)) return { ...s, lockedZone: null, helping: null };
+  const t = activeTask(s, z);
+  if (!t || t.deadline) return s;
+  return { ...s, zones: { ...s.zones, [z]: { ...s.zones[z], tasks: s.zones[z].tasks.map((x) => (x.id === t.id ? { ...x, deadline: s.now + (x.limitS ?? 120) * 1000 } : x)) } } };
+};
+
+/** A task ran out of time: −1 heart, and a different task from the pool takes its place. */
+const expireTasks = (s: GameState): GameState => {
+  const z = s.lockedZone;
+  const me = mePlayer(s);
+  const t = z && activeTask(s, z);
+  // Away answering an SOS: your own continent's clock is paused.
+  const end = t && t.deadline;
+  if (!z || !me || !t || !end || s.helping || s.now < end) return s;
+  const used = s.zones[z].tasks.map((x) => x.id);
+  const fresh = shuffle(ZONES[z].tasks.filter((x) => !used.includes(x.id)))[0];
+  // A different task from the pool takes its place (or the same one starts over if the pool is used up).
+  const swap = newTask(fresh ?? ZONES[z].tasks.find((x) => x.id === t.id)!);
+  let next: GameState = { ...s, zones: { ...s.zones, [z]: { ...s.zones[z], tasks: s.zones[z].tasks.map((x) => (x.id === t.id ? swap : x)) } } };
+  next = updatePlayer(next, me.id, (x) => ({ ...x, hearts: Math.max(0, x.hearts - 1) }));
+  next = banner(next, { kind: 'incident', title: 'Out of time', body: `“${t.label}” wasn't finished in time: −1 💚. New task: ${swap.label}.` });
+  next = log(next, `Time's up on “${t.label}”: −1 💚. New task: ${swap.label}.`, 'warn');
+  return armTasks(down(next, me.id));
+};
+
+/** Back from an SOS: the paused task clock picks up where it left off. */
+const goHome = (s: GameState): GameState => {
+  const h = s.helping, z = s.lockedZone, me = mePlayer(s);
+  if (!h || !me) return s;
+  let next: GameState = { ...s, helping: null, sos: s.sos.map((x) => (x.id === h.sos ? { ...x, status: 'done' } : x)) };
+  if (z) {
+    const away = s.now - h.since;
+    next = { ...next, zones: { ...next.zones, [z]: { ...next.zones[z], tasks: next.zones[z].tasks.map((t) => (t.deadline ? { ...t, deadline: t.deadline + away } : t)) } } };
+    next = updatePlayer(next, me.id, (x) => ({ ...x, zone: z, region: landingRegion(z), restingUntil: null }));
+    next = log(next, `Back in ${ZONES[z].name} — your task clock is running again.`, 'info');
+  }
+  return next.screen === 'activity' ? next : { ...next, screen: 'zone' };
 };
 
 const fmtQty = (q: Qty) => `${MATERIALS[q.material].icon}×${q.qty}`;
@@ -144,12 +275,22 @@ function rewardFor(s: GameState, player: string, activity: string, bonus: number
   return next;
 }
 
+/** Simulated Ibas start with a few random materials, so there's something to barter. */
+const botStart = (): Inventory => {
+  const inv = emptyInventory();
+  for (let i = 0; i < 4; i++) inv[MATERIAL_IDS[Math.floor(Math.random() * MATERIAL_IDS.length)]] += 1;
+  return inv;
+};
+
 // ---- reducer ----
 
 export function reducer(s: GameState, a: Action): GameState {
   switch (a.type) {
-    case 'nav':
-      return { ...s, screen: a.screen };
+    case 'nav': {
+      const me = mePlayer(s);
+      // Entering a continent's games is choosing it.
+      return a.screen === 'zone' && me ? lockIn({ ...s, screen: a.screen }, me.zone) : { ...s, screen: a.screen };
+    }
     case 'pick':
       return { ...s, me: a.iba };
     case 'lobbySize':
@@ -158,6 +299,14 @@ export function reducer(s: GameState, a: Action): GameState {
       return { ...s, settings: { ...s.settings, ...a.patch } };
     case 'reset':
       return { ...initialState(), settings: s.settings, me: s.me };
+    case 'load': {
+      // Saves from before Shifting Earth and the Great Exchange were removed: drop those events and restore the routes.
+      const ev = a.state.events.active as { kind: string } | null;
+      const events = { ...a.state.events, queue: ['resourceShift' as const], active: ev && ev.kind !== 'resourceShift' ? null : a.state.events.active };
+      const routes = ev && ev.kind !== 'resourceShift' ? START_ROUTES : a.state.routes;
+      // A saved game also brings back any region completion it hadn't recorded yet.
+      return armTasks({ ...a.state, events, routes, settings: s.settings, now: Date.now() });
+    }
 
     case 'start': {
       if (!s.me) return s;
@@ -174,24 +323,28 @@ export function reducer(s: GameState, a: Action): GameState {
         downedAt: null,
         region: landingRegion(zones[i]),
         energy: MAX_ENERGY,
-        gear: [],
         restingUntil: null,
       }));
       const now = Date.now();
       const next: GameState = {
         ...initialState(), settings: s.settings, me: s.me, lobbySize: s.lobbySize,
-        players, startedAt: now, now, screen: 'map', ...initialDirector(now), world: initialWorld(now),
+        players: players.map((p) => (p.isBot ? { ...p, inventory: botStart() } : p)),
+        startedAt: now, now, screen: 'map', ...initialDirector(now), world: initialWorld(now), shop: rollShop(now),
+        gamble: { offerAt: null, nextAt: now + GAMBLE_FIRST_MS, result: null },
       };
       return log(next, `The Ibas land on Earth! You start in ${ZONES[players[0].zone].name}.`, 'good');
     }
 
     case 'travel': {
       const p = s.players.find((x) => x.id === a.player);
-      if (!p || p.downedAt || p.restingUntil || !neighbours(s.routes, p.zone).includes(a.zone)) return s;
+      if (!p || p.downedAt || p.restingUntil || a.zone === p.zone) return s;
+      if (!p.isBot && s.helping && a.zone === s.lockedZone) return goHome(s);
+      if (!p.isBot && lockedOut(s, a.zone)) return log(s, `You chose ${ZONES[s.lockedZone!].name} — finish its games and tasks before leaving.`, 'warn');
       const cost = travelCost(s, p, a.zone);
+      if (!Number.isFinite(cost)) return s;
       if (p.energy < cost) return p.isBot ? s : log(s, `Too tired to travel (needs ${cost} energy). Make camp to rest.`, 'warn');
       const next = updatePlayer(s, a.player, (x) => ({ ...x, zone: a.zone, region: landingRegion(a.zone), energy: x.energy - cost }));
-      return p.isBot ? next : { ...next, screen: 'zone' };
+      return p.isBot ? next : lockIn({ ...next, screen: 'zone' }, a.zone);
     }
 
     case 'moveRegion': {
@@ -208,40 +361,38 @@ export function reducer(s: GameState, a: Action): GameState {
       return updatePlayer(s, a.player, (x) => ({ ...x, restingUntil: s.now + ((MAX_ENERGY - x.energy) / REST_REGEN) * 1000 }));
     }
 
-    case 'buyGear': {
-      const p = s.players.find((x) => x.id === a.player);
-      const g = GEAR[a.gear];
-      if (!p || p.gear.includes(a.gear) || p.points < g.price) return s;
-      const next = updatePlayer(s, a.player, (x) => ({ ...x, points: x.points - g.price, gear: [...x.gear, a.gear] }));
-      return p.isBot ? next : log(next, `New gear: ${g.icon} ${g.name}. ${g.solves}`, 'good');
-    }
-
-    case 'buyCaravan': {
-      const p = s.players.find((x) => x.id === a.player);
-      const c = s.world.caravan;
-      const cost = caravanPrice(s, a.material);
-      if (!p || c.to || c.zone !== p.zone || !c.goods[a.material] || p.points < cost || carried(p) + MATERIAL_WEIGHT[a.material] > capacity(p)) return s;
-      let next = updatePlayer(s, a.player, (x) => ({ ...x, points: x.points - cost, inventory: { ...x.inventory, [a.material]: x.inventory[a.material] + 1 } }));
-      const standing = { ...next.world.standing, driftwood: Math.min(100, next.world.standing.driftwood + 3) };
-      next = { ...next, world: { ...next.world, standing, caravan: { ...c, goods: { ...c.goods, [a.material]: c.goods[a.material]! - 1 } } } };
-      return p.isBot ? next : log(next, `Bought ${MATERIALS[a.material].icon} from the Driftwood Traders.`, 'good');
-    }
-
     case 'openActivity':
-      return { ...s, activeActivity: a.id, coop: a.coop ?? null, screen: 'activity' };
+      // Ignore ids that are no longer in the game (e.g. a request left over from a removed mini-game).
+      if (!ACTIVITIES.some((x) => x.id === a.id)) return s;
+      {
+        // Your SOS helper plays alongside you, every time you start or replay a game.
+        const helper = a.coop ? null : sosHelper(s);
+        const coop = a.coop ?? (helper ? { activity: a.id, partners: [helper] } : null);
+        return { ...s, activeActivity: a.id, coop, screen: 'activity' };
+      }
     case 'closeActivity':
       return { ...s, activeActivity: null, coop: null, screen: 'zone' };
 
     case 'activityResult': {
+      if (!ACTIVITIES.some((x) => x.id === a.activity)) return s;
       const act = ACTIVITIES.find((x) => x.id === a.activity)!;
       const group = [{ id: a.player, share: a.partners ? a.share ?? 1 : null }, ...(a.partners ?? [])];
       let next = s;
       if (a.success) {
+        // Remember the player's own wins so regions can show what's left to clear.
+        if (!s.players.find((p) => p.id === a.player)?.isBot && !next.cleared.includes(a.activity)) next = { ...next, cleared: [...next.cleared, a.activity] };
         for (const g of group) next = rewardFor(next, g.id, a.activity, a.bonus ?? 0, g.share);
         if (a.partners?.length) {
           next = log(next, `Co-op ${act.name} done with ${a.partners.map((p) => capName(p.id)).join(', ')}. Everyone who helped was rewarded.`, 'good');
         }
-        return next;
+        // Winning on a continent you came to help also lifts the Iba who called you.
+        const h = s.helping, call = h && s.sos.find((x) => x.id === h.sos);
+        if (call && act.zone === h.zone && !s.players.find((p) => p.id === a.player)?.isBot) {
+          const bonus = Math.round(act.reward / 2);
+          next = updatePlayer(next, call.from, (x) => ({ ...x, points: x.points + bonus, hearts: x.downedAt ? 1 : x.hearts, downedAt: null }));
+          next = log(next, `You helped ${capName(call.from)}: they get +${bonus} points${s.players.find((p) => p.id === call.from)?.downedAt ? ' and are back on their feet' : ''}.`, 'good');
+        }
+        return armTasks(next);
       }
       if (!act.heartOnFail) return s;
       for (const g of group) {
@@ -256,6 +407,8 @@ export function reducer(s: GameState, a: Action): GameState {
       const cost = price(s, a.material);
       const p = s.players.find((x) => x.id === a.player);
       if (!p || p.points < cost || shortage(s) === a.material || s.world.stock[a.material] < 1) return s;
+      // You can only buy what's in today's shop window; other Ibas have their own shops.
+      if (!p.isBot && !s.shop.offer.includes(a.material)) return s;
       if (carried(p) + MATERIAL_WEIGHT[a.material] > capacity(p)) return p.isBot ? s : log(s, 'Your pack is full. Contribute or trade some materials first.', 'warn');
       const next = updatePlayer(s, a.player, (x) => ({
         ...x, points: x.points - cost, inventory: { ...x.inventory, [a.material]: x.inventory[a.material] + 1 },
@@ -268,23 +421,15 @@ export function reducer(s: GameState, a: Action): GameState {
       const z = s.zones[a.zone];
       const t = z.tasks.find((x) => x.id === a.task);
       if (!p || !t || t.contributed >= t.required || p.inventory[t.material] < 1 || !canReach(s, p.zone, a.zone)) return s;
+      // Continent tasks are yours to complete: they only fill when you give the materials. Other Ibas help with incidents.
+      if (p.isBot && t.origin === 'base') return s;
       let next = updatePlayer(s, a.player, (x) => ({ ...x, inventory: { ...x.inventory, [t.material]: x.inventory[t.material] - 1 } }));
       next = {
         ...next,
         zones: { ...next.zones, [a.zone]: { ...z, tasks: z.tasks.map((x) => (x.id === t.id ? { ...x, contributed: x.contributed + 1 } : x)) } },
       };
       next = log(next, `${ibaName(p.iba)} added ${MATERIALS[t.material].icon} to “${t.label}” in ${ZONES[a.zone].name}.`);
-      return resolveIncident(checkFull(shiftStanding(next, t.material), a.zone), a.zone);
-    }
-
-    case 'contributeHome': {
-      const p = s.players.find((x) => x.id === a.player);
-      if (!p || !allZonesFull(s) || p.inventory[a.material] < 1 || s.home[a.material] >= HOME_REQUIREMENT[a.material]) return s;
-      let next = updatePlayer(s, a.player, (x) => ({ ...x, inventory: { ...x.inventory, [a.material]: x.inventory[a.material] - 1 } }));
-      next = { ...next, home: { ...next.home, [a.material]: next.home[a.material] + 1 } };
-      next = log(next, `${ibaName(p.iba)} added ${MATERIALS[a.material].icon} to the Forever Home.`, 'good');
-      if (homeComplete(next)) next = { ...next, homeBuilt: true, screen: 'end' };
-      return next;
+      return armTasks(resolveIncident(checkFull(next, a.zone), a.zone));
     }
 
     case 'giveHeart': {
@@ -321,6 +466,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const p = s.players.find((x) => x.id === a.player);
       if (!r || !p || r.status === 'closed' || r.from === p.id || r.responses[p.id] || p.downedAt) return s;
       if (a.accept && (!canReach(s, p.zone, r.zone) || acceptedBy(r).length + 1 >= COOP_MAX)) return s;
+      if (a.accept && !p.isBot && lockedOut(s, r.zone)) return log(s, `You can't leave ${ZONES[s.lockedZone!].name} until it's saved.`, 'warn');
       const updated = { ...r, responses: { ...r.responses, [p.id]: a.accept ? ('accepted' as const) : ('declined' as const) } };
       let next: GameState = { ...s, requests: s.requests.map((x) => (x.id === r.id ? updated : x)) };
       const act = ACTIVITIES.find((x) => x.id === r.activity)!;
@@ -367,8 +513,8 @@ export function reducer(s: GameState, a: Action): GameState {
       const from = s.players.find((x) => x.id === a.from);
       const to = s.players.find((x) => x.id === a.to);
       if (!from || !to || from === to || a.give.qty < 1 || from.inventory[a.give.material] < a.give.qty || (a.want && a.want.qty < 1)) return s;
-      const offer = { id: nextId(), from: from.id, to: to.id, give: a.give, want: a.want, createdAt: s.now, status: 'open' as const };
-      const desc = a.want ? `offers ${fmtQty(a.give)} for ${fmtQty(a.want)}` : `wants to gift ${fmtQty(a.give)}`;
+      const offer = { id: nextId(), from: from.id, to: to.id, give: a.give, want: a.want, points: a.points, createdAt: s.now, status: 'open' as const };
+      const desc = a.want ? `offers ${fmtQty(a.give)} for ${fmtQty(a.want)}` : a.points ? `offers ${fmtQty(a.give)} for ${a.points} points` : `wants to gift ${fmtQty(a.give)}`;
       return system({ ...s, trades: [...s.trades.slice(-20), offer] }, `Trading request: ${capName(from.id)} ${desc} to ${capName(to.id)}.`);
     }
 
@@ -379,7 +525,7 @@ export function reducer(s: GameState, a: Action): GameState {
       if (!a.accept) return system(set('declined', s), `${capName(t.to)} declined ${capName(t.from)}'s trade.`);
       const from = s.players.find((x) => x.id === t.from)!;
       const to = s.players.find((x) => x.id === t.to)!;
-      if (from.inventory[t.give.material] < t.give.qty || (t.want && to.inventory[t.want.material] < t.want.qty)) {
+      if (from.inventory[t.give.material] < t.give.qty || (t.want && to.inventory[t.want.material] < t.want.qty) || to.points < (t.points ?? 0)) {
         return system(set('failed', s), `Trade between ${capName(t.from)} and ${capName(t.to)} fell through — not enough materials.`);
       }
       const move = (st: GameState, giver: string, taker: string, q: Qty) => {
@@ -388,9 +534,106 @@ export function reducer(s: GameState, a: Action): GameState {
       };
       let next = move(s, t.from, t.to, t.give);
       if (t.want) next = move(next, t.to, t.from, t.want);
-      next = system(set('accepted', next), `Resource exchange: ${capName(t.from)} → ${capName(t.to)} ${fmtQty(t.give)}${t.want ? `, ${capName(t.to)} → ${capName(t.from)} ${fmtQty(t.want)}` : ' (gift)'}.`);
+      if (t.points) {
+        next = updatePlayer(next, t.to, (x) => ({ ...x, points: x.points - t.points! }));
+        next = updatePlayer(next, t.from, (x) => ({ ...x, points: x.points + t.points! }));
+      }
+      next = system(set('accepted', next), `Resource exchange: ${capName(t.from)} → ${capName(t.to)} ${fmtQty(t.give)}${t.want ? `, ${capName(t.to)} → ${capName(t.from)} ${fmtQty(t.want)}` : t.points ? ` for ${t.points} points` : ' (gift)'}.`);
       return log(next, `Resource exchange between ${capName(t.from)} and ${capName(t.to)} complete.`, 'good');
     }
+
+    case 'barter': {
+      const p = s.players.find((x) => x.id === a.from);
+      if (!p || a.need === a.give || (a.give && p.inventory[a.give] < 1)) return s;
+      const points = a.give ? 0 : MATERIAL_PRICE[a.need];
+      const text = `Looking for ${MATERIALS[a.need].icon} ${MATERIALS[a.need].name} — ${a.give ? `can swap ${MATERIALS[a.give].icon} ${MATERIALS[a.give].name}` : `can pay ${points} points`}.`;
+      // One open ask per player.
+      const chat = s.chat.map((c) => (c.from === p.id && c.barter?.open ? { ...c, barter: { ...c.barter, open: false } } : c));
+      return { ...s, chat: [...chat.slice(-80), { id: nextId(), at: s.now, from: p.id, kind: 'barter', text, zone: p.zone, barter: { need: a.need, give: a.give, points, open: true } }] };
+    }
+
+    case 'closeBarter':
+      return { ...s, chat: s.chat.map((c) => (c.id === a.msg && c.barter ? { ...c, barter: { ...c.barter, open: false } } : c)) };
+
+    case 'acceptBarter': {
+      // Answering someone else's ask: hand over what they need, get their side straight away.
+      const m = s.chat.find((c) => c.id === a.msg);
+      const b = m?.barter;
+      const asker = s.players.find((x) => x.id === m?.from);
+      const p = s.players.find((x) => x.id === a.player);
+      if (!m || !b?.open || !asker || !p || asker === p || p.inventory[b.need] < 1) return s;
+      if (b.give ? asker.inventory[b.give] < 1 : asker.points < b.points) return system({ ...s, chat: s.chat.map((c) => (c.id === m.id ? { ...c, barter: { ...b, open: false } } : c)) }, `${capName(asker.id)} can't cover that swap any more.`);
+      let next = updatePlayer(s, p.id, (x) => ({ ...x, inventory: { ...x.inventory, [b.need]: x.inventory[b.need] - 1, ...(b.give ? { [b.give]: x.inventory[b.give] + 1 } : {}) }, points: x.points + (b.give ? 0 : b.points) }));
+      next = updatePlayer(next, asker.id, (x) => ({ ...x, inventory: { ...x.inventory, [b.need]: x.inventory[b.need] + 1, ...(b.give ? { [b.give]: x.inventory[b.give] - 1 } : {}) }, points: x.points - (b.give ? 0 : b.points) }));
+      next = { ...next, chat: next.chat.map((c) => (c.id === m.id ? { ...c, barter: { ...b, open: false } } : c)) };
+      return system(next, `Barter: ${capName(p.id)} → ${capName(asker.id)} ${MATERIALS[b.need].icon}, ${capName(asker.id)} → ${capName(p.id)} ${b.give ? MATERIALS[b.give].icon : `${b.points} points`}.`);
+    }
+
+    case 'gamble': {
+      const me = mePlayer(s);
+      if (!me || s.gamble.offerAt === null) return s;
+      const nextAt = s.now + between(GAMBLE_GAP_MS);
+      if (!a.accept) return log({ ...s, gamble: { offerAt: null, nextAt, result: null } }, 'You passed on Double or Nothing and kept your points.', 'info');
+      const win = Math.random() < 0.5;
+      const before = me.points;
+      const next = updatePlayer({ ...s, gamble: { offerAt: null, nextAt, result: { win, before, at: s.now } } }, me.id, (x) => ({ ...x, points: win ? x.points * 2 : 0 }));
+      return log(next, win ? `Double or Nothing: you won! ${before} → ${before * 2} points.` : `Double or Nothing: you lost all ${before} points.`, win ? 'good' : 'warn');
+    }
+
+    case 'sendSos': {
+      const from = s.players.find((x) => x.id === a.from);
+      const to = s.players.find((x) => x.id === a.to);
+      // One open call per Iba.
+      if (!from || !to || from === to || s.sos.some((x) => x.from === from.id && (x.status === 'open' || x.status === 'accepted'))) return s;
+      const call = { id: nextId(), from: from.id, to: to.id, zone: from.zone, at: s.now, status: 'open' as const, helpLeft: SOS_BOT_HELP };
+      return system({ ...s, sos: [...s.sos.slice(-20), call] }, `🆘 ${capName(from.id)} sent an SOS to ${capName(to.id)} from ${ZONES[from.zone].name}.`);
+    }
+
+    case 'answerSos': {
+      const c = s.sos.find((x) => x.id === a.id);
+      if (!c || c.status !== 'open') return s;
+      const to = s.players.find((x) => x.id === c.to)!;
+      const set = (st: GameState, status: SosCallStatus) => ({ ...st, sos: st.sos.map((x) => (x.id === c.id ? { ...x, status } : x)) });
+      if (!a.accept) return system(set(s, 'declined'), `${capName(c.to)} can't come to ${capName(c.from)}'s SOS right now.`);
+      if (to.downedAt) return s;
+      let next = set(s, 'accepted');
+      if (to.isBot) {
+        next = updatePlayer(next, to.id, (x) => ({ ...x, zone: c.zone, region: landingRegion(c.zone), restingUntil: null }));
+        return system(next, `🆘 ${capName(to.id)} is on the way to help ${capName(c.from)} in ${ZONES[c.zone].name}.`);
+      }
+      // You answer: leave right away — even mid-game — and your own continent's clock pauses. No heart is lost.
+      const midGame = s.screen === 'activity';
+      if (s.helping) next = goHome(next);
+      next = updatePlayer(next, to.id, (x) => ({ ...x, zone: c.zone, region: landingRegion(c.zone), restingUntil: null }));
+      if (s.lockedZone && c.zone !== s.lockedZone) next = { ...next, helping: { sos: c.id, zone: c.zone, since: s.now } };
+      next = { ...next, activeActivity: null, coop: null, screen: 'zone' };
+      next = log(next, `You answered ${capName(c.from)}'s SOS in ${ZONES[c.zone].name}.${midGame ? ' You left your game midway — no heart lost.' : ''}${next.helping ? ' Your task clock is paused while you help.' : ''}`, 'good');
+      return lockIn(next, c.zone);
+    }
+
+    case 'sosHelp': {
+      // A simulated helper does one useful thing on your continent: revive you, or give to the current task.
+      const c = s.sos.find((x) => x.id === a.id);
+      const bot = c && s.players.find((x) => x.id === c.to);
+      const me = mePlayer(s);
+      if (!c || c.status !== 'accepted' || !bot || !me || bot.zone !== c.zone || c.helpLeft < 1) return s;
+      let next: GameState = { ...s, sos: s.sos.map((x) => (x.id === c.id ? { ...x, helpLeft: x.helpLeft - 1, status: x.helpLeft - 1 < 1 ? 'done' : x.status } : x)) };
+      if (me.downedAt) {
+        next = updatePlayer(next, me.id, (x) => ({ ...x, hearts: 1, downedAt: null }));
+        return log(next, `${capName(bot.id)} answered your SOS and revived you! 💚`, 'good');
+      }
+      const t = activeTask(next, c.zone) ?? next.zones[c.zone].tasks.find((x) => x.contributed < x.required);
+      if (!t) return next;
+      // It brings you one (from its pack, its own shop, or as a favour) — you still give it to the task yourself.
+      next = updatePlayer(next, bot.id, (x) => x.inventory[t.material] > 0
+        ? { ...x, inventory: { ...x.inventory, [t.material]: x.inventory[t.material] - 1 } }
+        : { ...x, points: Math.max(0, x.points - MATERIAL_PRICE[t.material]) });
+      next = updatePlayer(next, me.id, (x) => ({ ...x, inventory: { ...x.inventory, [t.material]: x.inventory[t.material] + 1 } }));
+      return log(next, `${capName(bot.id)} answered your SOS and brought you 1 ${MATERIALS[t.material].icon} ${MATERIALS[t.material].name} — give it to “${t.label}”.`, 'good');
+    }
+
+    case 'returnHome':
+      return goHome(s);
 
     // ---- Phase 4 ----
 
@@ -411,14 +654,45 @@ export function reducer(s: GameState, a: Action): GameState {
     case 'grantPoints':
       return updatePlayer(s, a.player, (x) => ({ ...x, points: x.points + a.points }));
 
+    case 'openChest': {
+      // A treasure chest found mid-game: one material into your pack, or its worth in coins if the pack is full.
+      const p = s.players.find((x) => x.id === a.player);
+      if (!p) return s;
+      const m = MATERIALS[a.material];
+      if (carried(p) + MATERIAL_WEIGHT[a.material] > capacity(p)) {
+        const coins = MATERIAL_PRICE[a.material];
+        return log(updatePlayer(s, p.id, (x) => ({ ...x, points: x.points + coins })), `Treasure chest! Your pack was full, so the ${m.icon} ${m.name} became ${coins} coins.`, 'good');
+      }
+      return log(updatePlayer(s, p.id, (x) => ({ ...x, inventory: { ...x.inventory, [a.material]: x.inventory[a.material] + 1 } })), `Treasure chest! +1 ${m.icon} ${m.name}.`, 'good');
+    }
+
+    case 'endGame':
+      if (s.screen === 'end' || !s.startedAt) return s;
+      return log({ ...s, endReason: a.reason, screen: 'end', activeActivity: null, coop: null }, a.reason === 'time' ? "Time's up — the 20-minute session is over." : 'Every Iba was downed.', 'warn');
+
     case 'tick': {
+      // The session lasts SESSION_TARGET_MS: when the clock reaches it, the game ends with the final scene.
+      if (s.startedAt && s.screen !== 'end' && a.now - s.startedAt >= SESSION_TARGET_MS) return reducer({ ...s, now: a.now }, { type: 'endGame', reason: 'time' });
       const dt = Math.max(0, Math.min(5, (a.now - s.now) / 1000));
       const players = s.players.map((p) => {
         const resting = p.restingUntil !== null;
         const energy = Math.min(MAX_ENERGY, p.energy + dt * (resting ? REST_REGEN : ENERGY_REGEN));
         return { ...p, energy, restingUntil: resting && energy < MAX_ENERGY ? p.restingUntil : null };
       });
-      return direct(stepWorld({ ...s, now: a.now, players }));
+      const shop = a.now >= s.shop.nextAt ? rollShop(a.now) : s.shop;
+      let next = armTasks(expireTasks(direct(stepWorld({ ...s, now: a.now, players, shop }))));
+      // Double or Nothing turns up at random, never in the middle of a mini-game; unanswered, it passes.
+      const me = mePlayer(next);
+      const g = next.gamble;
+      if (g.offerAt === null && a.now >= g.nextAt && me && me.points > 0 && !me.downedAt && (next.screen === 'zone' || next.screen === 'map')) {
+        next = { ...next, gamble: { ...g, offerAt: a.now, result: null } };
+      } else if (g.offerAt !== null && a.now - g.offerAt > GAMBLE_ANSWER_MS) {
+        next = log({ ...next, gamble: { offerAt: null, nextAt: a.now + between(GAMBLE_GAP_MS), result: null } }, 'Double or Nothing expired — you kept your points.', 'info');
+      }
+      if (next.sos.some((x) => x.status === 'open' && a.now - x.at > SOS_TTL_MS)) {
+        next = { ...next, sos: next.sos.map((x) => (x.status === 'open' && a.now - x.at > SOS_TTL_MS ? { ...x, status: 'expired' } : x)) };
+      }
+      return next;
     }
   }
 }

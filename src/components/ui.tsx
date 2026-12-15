@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from 'react';
-import { useGame, mePlayer } from '../game/store';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { earthProgress, mePlayer, pct, useGame } from '../game/store';
+import { saveGame } from '../game/save';
 import { MAX_ENERGY, SESSION_TARGET_MS } from '../data/balance';
 import { MATERIALS, MATERIAL_IDS, ZONE_IDS } from '../data/content';
 import { SEASON_ICON, SEASON_NAMES } from '../data/world';
-import { capacity, carried, localSeason } from '../game/world';
-import { zoneProgress } from '../game/helpers';
+import { capacity, carried } from '../game/world';
+
+/** Fired when the 🌍 button is pressed while the planet screen is already open. */
+export const PLANET_VIEW_EVENT = 'hibatat:planet-view';
 
 export const fmt = (ms: number) => {
   const t = Math.max(0, Math.floor(ms / 1000));
@@ -65,6 +68,16 @@ export function Panel({ children, className = '' }: { children: ReactNode; class
   return <div className={`parch ${className}`}>{children}</div>;
 }
 
+/** The big green tick for anything finished: cleared mini-games and completed tasks. */
+export function TickBadge({ label, small = false }: { label?: string; small?: boolean }) {
+  return (
+    <span className={`tick-badge ${small ? 'tick-badge--sm' : ''}`} role="img" aria-label={label ?? 'Done'}>
+      <svg viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.2 4.2L19 7" /></svg>
+      {label && <b>{label}</b>}
+    </span>
+  );
+}
+
 export function Hearts({ n }: { n: number }) {
   return (
     <span className="hearts" aria-label={`${n} hearts`}>
@@ -88,12 +101,19 @@ export function Hud() {
   const me = mePlayer(state);
   if (!me || !state.startedAt) return null;
   const elapsed = state.now - state.startedAt;
-  const ls = localSeason(state, me.zone);
   const load = carried(me), cap = capacity(me);
   return (
     <header className="hud">
+      {/* Three columns: you on the left, Earth health dead centre, clock and buttons on the right. */}
+      <div className="hud__left">
       <div className="hud__me">
-        <img src={`/ibas/${me.iba}.png`} alt="" className="hud__face" />
+        {/* Your portrait doubles as the way home: save, then back to the main menu (Continue resumes). */}
+        <button
+          className="hud__face-btn" title="Main menu" aria-label="Back to the main menu"
+          onClick={() => { saveGame(state); dispatch({ type: 'nav', screen: 'menu' }); }}
+        >
+          <img src={`/ibas/${me.iba}.png`} alt="" className="hud__face" />
+        </button>
         <div className="hud__id">
           <strong>{me.iba[0].toUpperCase() + me.iba.slice(1)}</strong>
           <Hearts n={me.hearts} />
@@ -102,45 +122,102 @@ export function Hud() {
           <label title="Energy: spent travelling and climbing; recovers slowly, or quickly by making camp">
             <span>⚡</span><ProgressBar value={me.energy / MAX_ENERGY} tone="gold" /><em>{Math.floor(me.energy)}</em>
           </label>
-          <label title="Pack weight: heavier loads make every step cost more">
-            <span>🎒</span><ProgressBar value={load / cap} tone={load / cap > 0.85 ? 'ember' : 'sky'} /><em>{load}/{cap}</em>
-          </label>
         </div>
       </div>
       <div className="hud__coins" title="Universal points">
         <i className="coin" /> {me.points}
       </div>
-      <div className="hud__pack">
-        {MATERIAL_IDS.map((m) => (
-          <span key={m} className={`pack-slot ${me.inventory[m] ? '' : 'is-empty'}`} title={`${MATERIALS[m].name} — ${MATERIALS[m].use}`}>
-            {MATERIALS[m].icon}<b>{me.inventory[m]}</b>
-          </span>
-        ))}
+      <Backpack load={load} cap={cap} inventory={me.inventory} />
+      </div>
+      <div className="hud__center">
+        <EarthHealth compact />
       </div>
       <div className="hud__right">
         <EventChip />
-        <span className="season-chip" title={ls.note}>{ls.icon} {ls.name}</span>
-        <span className="clock" title="Target session length is about 35 minutes">{fmt(elapsed)}<small> / {fmt(SESSION_TARGET_MS)}</small></span>
+        <span className="clock" title={`Target session length is about ${Math.round(SESSION_TARGET_MS / 60_000)} minutes`}>{fmt(Math.min(elapsed, SESSION_TARGET_MS))}<small> / {fmt(SESSION_TARGET_MS)}</small></span>
         {import.meta.env.DEV && <DevTools />}
-        <button className="icon-btn" onClick={() => dispatch({ type: 'nav', screen: 'guide' })} title="Field guide">📖</button>
-        <button className="icon-btn" onClick={() => dispatch({ type: 'nav', screen: 'map' })} title="Planet view">🌍</button>
+        <button className="icon-btn" onClick={() => dispatch({ type: 'nav', screen: 'guide' })} title="Field guide" aria-label="Field guide">📖</button>
+        <button
+          className="icon-btn" title="Planet view" aria-label="Planet view"
+          onClick={() => {
+            // Already on the planet screen (e.g. looking at one island)? Fly back out to the whole globe.
+            if (state.screen === 'map') window.dispatchEvent(new Event(PLANET_VIEW_EVENT));
+            else dispatch({ type: 'nav', screen: 'map' });
+          }}
+        >🌍</button>
       </div>
     </header>
   );
 }
 
-/** "Earth health" strip across the top of the planet view. */
-export function EarthHealth() {
+/** The backpack: one button with your item count; the materials drop down beneath it. */
+function Backpack({ load, cap, inventory }: { load: number; cap: number; inventory: Record<string, number> }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const count = MATERIAL_IDS.reduce((n, m) => n + inventory[m], 0);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('pointerdown', away);
+    window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <div className="backpack" ref={box}>
+      <button className={`backpack__btn ${open ? 'is-open' : ''}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="true" title="Backpack">
+        <span className="backpack__icon">🎒</span>
+        {count > 0 && <b className="backpack__count">{count}</b>}
+        <span className="backpack__caret">▾</span>
+      </button>
+      {open && (
+        <div className="backpack__menu" role="menu">
+          <div className="backpack__head">
+            <strong>Backpack</strong>
+            <span title="Pack weight: heavier loads make every step cost more">{load}/{cap} weight</span>
+          </div>
+          <ProgressBar value={load / cap} tone={load / cap > 0.85 ? 'ember' : 'sky'} />
+          <ul>
+            {MATERIAL_IDS.map((m) => (
+              <li key={m} className={inventory[m] ? '' : 'is-empty'}>
+                <span className="backpack__item">{MATERIALS[m].icon}</span>
+                <span className="backpack__name"><b>{MATERIALS[m].name}</b><small>{MATERIALS[m].use}</small></span>
+                <span className="backpack__qty">×{inventory[m]}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Earth health: the shared restoration of all six zones. Compact form sits in the top bar. */
+export function EarthHealth({ compact = false }: { compact?: boolean }) {
   const { state } = useGame();
-  const health = ZONE_IDS.reduce((s, z) => s + zoneProgress(state.zones[z]), 0) / ZONE_IDS.length;
+  const health = earthProgress(state);
+  const bloomed = ZONE_IDS.filter((z) => state.zones[z].reachedFull).length;
+  if (compact) {
+    return (
+      <div className="eh" title="Earth health: average completion of all six regions (★ = regions saved)">
+        <span className="season-pill">{SEASON_ICON[state.world.season]} {SEASON_NAMES[state.world.season]}</span>
+        <div className="eh__main">
+          <span className="eh__label">Earth health</span>
+          <div className="earth-health__bar"><div style={{ width: `${health * 100}%` }} /></div>
+        </div>
+        <span className="eh__pct">{pct(health)}<small>%</small></span>
+        <span className="season-pill">★ {bloomed}/6</span>
+      </div>
+    );
+  }
   return (
     <div className="earth-health">
       <span className="earth-health__label">Earth health</span>
       <div className="earth-health__bar"><div style={{ width: `${health * 100}%` }} /></div>
       <div className="earth-health__row">
         <span className="season-pill">{SEASON_ICON[state.world.season]} {SEASON_NAMES[state.world.season]}</span>
-        <span className="earth-health__big">{Math.round(health * 100)}<small>%</small></span>
-        <span className="season-pill">★ {ZONE_IDS.filter((z) => state.zones[z].reachedFull).length}/6 bloomed</span>
+        <span className="earth-health__big">{pct(health)}<small>%</small></span>
+        <span className="season-pill">★ {bloomed}/6 saved</span>
       </div>
     </div>
   );
@@ -158,7 +235,7 @@ export function LogFeed({ n = 5 }: { n?: number }) {
   );
 }
 
-const EVENT_NAMES = { resourceShift: '🏜️ Resource Shift', shiftingEarth: '🌋 Shifting Earth', greatExchange: '🌀 Great Exchange' };
+const EVENT_NAMES = { resourceShift: '🏜️ Resource Shift' };
 
 export function EventChip() {
   const { state } = useGame();
@@ -181,8 +258,6 @@ function DevTools() {
           <strong>Dev tools</strong>
           <button className="btn btn--sm" onClick={() => dispatch({ type: 'forceIncident', zone: me.zone })}>Incident here</button>
           <button className="btn btn--sm" onClick={() => dispatch({ type: 'forceEvent', kind: 'resourceShift' })}>Resource Shift</button>
-          <button className="btn btn--sm" onClick={() => dispatch({ type: 'forceEvent', kind: 'shiftingEarth' })}>Shifting Earth</button>
-          <button className="btn btn--sm" onClick={() => dispatch({ type: 'forceEvent', kind: 'greatExchange' })}>Great Exchange</button>
           <button className="btn btn--sm" onClick={() => dispatch({ type: 'grantPoints', player: me.id, points: 100 })}>+100 points</button>
           <button className="btn btn--sm" onClick={() => dispatch({ type: 'devSkipSeason' })}>Next season</button>
           <button className="btn btn--sm" onClick={() => dispatch({ type: 'devRefill' })}>Refill stock & energy</button>

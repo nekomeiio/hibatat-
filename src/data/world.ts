@@ -4,8 +4,6 @@ import type { MaterialId, ZoneId } from '../game/types';
 
 export type Terrain = 'urban' | 'mud' | 'sand' | 'ice' | 'water' | 'forest' | 'rock' | 'grass';
 export type Weather = 'clear' | 'rain' | 'storm' | 'snow' | 'heat' | 'fog';
-export type GearId = 'iceGrips' | 'wadingBoots' | 'sunHood' | 'climbingKit' | 'haulHarness' | 'floatRaft';
-export type FactionId = 'seedkeepers' | 'tinkerbots' | 'tidewatchers' | 'driftwood';
 
 export const TERRAIN: Record<Terrain, { name: string; icon: string; cost: number; feel: string }> = {
   urban: { name: 'Rubble streets', icon: '🏚️', cost: 5, feel: 'Firm footing, but debris forces detours.' },
@@ -35,7 +33,7 @@ export interface RegionDef {
 }
 
 export const REGIONS: RegionDef[] = [
-  // Americas — Gulf & Reef Coast
+  // America — Gulf & Reef Coast
   {
     id: 'am-delta', zone: 'americas', name: 'Silt River Delta', terrain: 'mud', elevation: '0–4 m, sinking',
     observe: ['A school bus lies half-buried in silt, gulls nesting in its windows.', 'Tide lines on the houses sit higher every year.', 'Bottle caps collect in rafts where the river slows.'],
@@ -206,7 +204,7 @@ export interface LocalSeason {
   /** Seed/plant production multiplier for the zone's facility. */
   growth: number;
   terrain?: Partial<Record<Terrain, number>>;
-  /** A region that becomes hazardous this season (double movement cost without the right gear). */
+  /** A region that becomes hazardous this season (double movement cost). */
   hazardRegion?: string;
   note: string;
 }
@@ -220,7 +218,7 @@ export const LOCAL_SEASONS: Record<ZoneId, LocalSeason[]> = {
   americas: [
     S('Calm dry season', '🌤️', 'clear', 'Settled seas; the best time to work on the reef.'),
     S('Warm build-up', '🌡️', 'heat', 'Sea temperature climbs; coral bleaching stress rises.', { pressure: 1.2 }),
-    S('Hurricane season', '🌀', 'storm', 'Warm water fuels storms. Sea routes out of the Americas are rough and the delta floods.', { pressure: 1.5, terrain: { mud: 1.4 }, hazardRegion: 'am-delta' }),
+    S('Hurricane season', '🌀', 'storm', 'Warm water fuels storms. Sea routes out of America are rough and the delta floods.', { pressure: 1.5, terrain: { mud: 1.4 }, hazardRegion: 'am-delta' }),
     S('Cool trade winds', '🍃', 'clear', 'Steady winds and clear water.'),
   ],
   asia: [
@@ -303,66 +301,9 @@ export const FLOW_COLOR: Record<Flow['what'], string> = {
 // ---------- facilities and the economy ----------
 
 /** Completing these base tasks brings a facility online that supplies the global market. */
-export const FACILITIES: Record<string, { name: string; material: MaterialId; zone: ZoneId; faction: FactionId }> = {
-  'oc-forest': { name: 'Canopy seed nursery', material: 'seeds', zone: 'oceania', faction: 'seedkeepers' },
-  'af-pump': { name: 'Village waterworks', material: 'filters', zone: 'africa', faction: 'tidewatchers' },
-  'as-landfill': { name: 'Basin sorting plant', material: 'recyclers', zone: 'asia', faction: 'tinkerbots' },
-  'eu-plant': { name: 'Tinkerbot workshop', material: 'parts', zone: 'europe', faction: 'tinkerbots' },
-  'an-station': { name: 'Station chemistry lab', material: 'neutralisers', zone: 'antarctica', faction: 'tinkerbots' },
-  'am-reef': { name: 'Coral & kelp nursery', material: 'habitat', zone: 'americas', faction: 'tidewatchers' },
-};
-
 export const MATERIAL_WEIGHT: Record<MaterialId, number> = {
   seeds: 1, filters: 2, recyclers: 3, neutralisers: 2, parts: 3, habitat: 2,
 };
-
-// ---------- factions ----------
-
-export interface FactionDef {
-  id: FactionId;
-  name: string;
-  icon: string;
-  who: string;
-  goal: string;
-  territory: ZoneId[];
-  resources: string;
-  attitude: string;
-  depends: string;
-  relations: string;
-  likes: MaterialId[];
-  /** Materials they sell cheaper once standing is high. */
-  discount: MaterialId[];
-}
-
-export const FACTIONS: FactionDef[] = [
-  {
-    id: 'seedkeepers', name: 'The Seedkeepers', icon: '🦋', who: 'A colony of pollinator moths that kept the remnant forests alive.',
-    goal: 'Reforest everything, as fast as possible.', territory: ['oceania', 'africa'], resources: 'Native seed stocks, pollination.',
-    attitude: 'Delighted by planting; suspicious of anything with an engine.', depends: 'Clean water from Africa’s wells to raise seedlings.',
-    relations: 'Wary of the Tinkerbots, whose machines once cut the forests. Fond of the Tidewatchers.',
-    likes: ['seeds', 'habitat'], discount: ['seeds'],
-  },
-  {
-    id: 'tinkerbots', name: 'The Tinkerbots', icon: '🤖', who: 'Maintenance robots still running decades after their makers left.',
-    goal: 'Get infrastructure working again — pumps, plants, power — before anything else.', territory: ['europe', 'asia'],
-    resources: 'Repair parts, recycling know-how.', attitude: 'Practical. Restoration is fine, as long as the machines come first.',
-    depends: 'The Driftwood Traders to move parts between zones.',
-    relations: 'Respect the Traders, puzzled by the Seedkeepers’ distrust.', likes: ['parts', 'recyclers', 'neutralisers'], discount: ['parts', 'recyclers'],
-  },
-  {
-    id: 'tidewatchers', name: 'The Tidewatchers', icon: '🐋', who: 'Whale pods and penguin colonies that remember the old currents.',
-    goal: 'Clean water and stable ice, so migrations can continue.', territory: ['americas', 'antarctica'],
-    resources: 'Knowledge of currents; guidance for habitat work.', attitude: 'Patient, long-sighted, sad about the reef.',
-    depends: 'Restored reefs and quiet seas.', relations: 'Distrust the Tinkerbots’ runoff; allies of the Seedkeepers.',
-    likes: ['filters', 'habitat'], discount: ['habitat', 'filters'],
-  },
-  {
-    id: 'driftwood', name: 'Driftwood Traders', icon: '🦦', who: 'An otter caravan that sails salvaged rafts between the zones.',
-    goal: 'Keep the routes open and the goods moving.', territory: [], resources: 'Whatever they last picked up.',
-    attitude: 'Neutral and cheerful; everyone’s friend if the price is fair.', depends: 'Calm seas. Storms strand them in port.',
-    relations: 'Trade with everyone, take no sides.', likes: [], discount: [],
-  },
-];
 
 // ---------- wildlife ----------
 
@@ -404,14 +345,3 @@ export const WILDLIFE: WildlifeDef[] = [
     why: 'They nest on the delta sandbars in summer and graze sea grass on the reef the rest of the year.',
   },
 ];
-
-// ---------- gear ----------
-
-export const GEAR: Record<GearId, { name: string; icon: string; price: number; solves: string; terrain?: Partial<Record<Terrain, number>>; routes?: Partial<Record<RouteKind, number>> }> = {
-  iceGrips: { name: 'Ice grips', icon: '⛸️', price: 45, solves: 'Halves effort on ice and ice routes; makes the melting shelf safe.', terrain: { ice: 0.5 }, routes: { ice: 0.5 } },
-  wadingBoots: { name: 'Wading boots', icon: '🥾', price: 45, solves: 'Halves effort in mud, silt and shallows.', terrain: { mud: 0.5, water: 0.6 } },
-  sunHood: { name: 'Sun hood', icon: '👒', price: 35, solves: 'Shade for heat: sand costs much less, dune heat is survivable.', terrain: { sand: 0.6 } },
-  climbingKit: { name: 'Climbing kit', icon: '🧗', price: 40, solves: 'Rock and rubble slopes and mountain passes take far less energy.', terrain: { rock: 0.5 }, routes: { mountain: 0.6 } },
-  haulHarness: { name: 'Hauling harness', icon: '🎒', price: 50, solves: '+8 carrying capacity, and heavy loads slow you half as much.' },
-  floatRaft: { name: 'Float raft', icon: '🛶', price: 55, solves: 'Sea crossings cost less and storms are only half as punishing.', routes: { sea: 0.75 } },
-};

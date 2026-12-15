@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { acceptedBy, canReach, mePlayer, useGame } from '../game/store';
 import type { GameState, MaterialId } from '../game/types';
 import { ACTIVITIES, EMOJI_REACTIONS, MATERIALS, MATERIAL_IDS, PRESET_MESSAGES, ZONES } from '../data/content';
-import { COOP_MAX } from '../data/balance';
+import { COOP_MAX, MATERIAL_PRICE } from '../data/balance';
 import { capName } from '../game/helpers';
 import { Iba } from './Iba';
 import { Hearts } from './ui';
@@ -27,6 +27,7 @@ function Chat() {
   const { state, dispatch } = useGame();
   const me = mePlayer(state)!;
   const [text, setText] = useState('');
+  const [bartering, setBartering] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
@@ -46,10 +47,12 @@ function Chat() {
               <span>
                 <b>{c.from === me.id ? 'You' : `${capName(c.from)} 🤖`}</b>
                 <span className={c.kind === 'emoji' ? 'chat__emoji' : ''}>{c.text}</span>
+                {c.barter && <BarterFoot id={c.id} />}
               </span>
             </div>
           );
         })}
+        {incomingTrades(state).map((t) => <TradeCard key={t.id} id={t.id} />)}
         <div ref={end} />
       </div>
       <div className="chat__emojis">
@@ -57,50 +60,65 @@ function Chat() {
       </div>
       <div className="chat__presets">
         {PRESET_MESSAGES.map((m) => <button key={m} className="preset" onClick={() => send('preset', m)}>{m}</button>)}
+        <button className={`preset preset--barter ${bartering ? 'is-active' : ''}`} onClick={() => setBartering(!bartering)}>🔁 Ask to barter</button>
       </div>
-      <form className="chat__input" onSubmit={(e) => { e.preventDefault(); send('text', text); setText(''); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" maxLength={200} aria-label="Chat message" />
-        <button className="btn btn--sm btn--gold" disabled={!text.trim()}>Send</button>
-      </form>
+      {bartering ? (
+        <BarterForm onDone={() => setBartering(false)} />
+      ) : (
+        <form className="chat__input" onSubmit={(e) => { e.preventDefault(); send('text', text); setText(''); }}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" maxLength={200} aria-label="Chat message" />
+          <button className="btn btn--sm btn--gold" disabled={!text.trim()}>Send</button>
+        </form>
+      )}
     </div>
   );
 }
 
-function Requests() {
+/** Ask the team for a material the shop isn't showing, offering one of yours or points. */
+function BarterForm({ onDone }: { onDone: () => void }) {
   const { state, dispatch } = useGame();
   const me = mePlayer(state)!;
-  const mine = state.requests.filter((r) => r.from === me.id && r.status === 'open');
+  const [need, setNeed] = useState<MaterialId>(MATERIAL_IDS.find((m) => !state.shop.offer.includes(m)) ?? 'seeds');
+  const mine = MATERIAL_IDS.filter((m) => me.inventory[m] > 0 && m !== need);
+  const [give, setGive] = useState<MaterialId | 'points'>('points');
+  const g = give !== 'points' && mine.includes(give) ? give : 'points';
+  const cost = MATERIAL_PRICE[need];
+  const ok = g !== 'points' || me.points >= cost;
+  return (
+    <form className="barter" onSubmit={(e) => { e.preventDefault(); dispatch({ type: 'barter', from: me.id, need, give: g === 'points' ? null : g }); onDone(); }}>
+      <label>I need <MaterialPicker value={need} onChange={setNeed} label="Material you need" /></label>
+      <label>I'll give
+        <select value={g} onChange={(e) => setGive(e.target.value as MaterialId | 'points')} aria-label="What you offer">
+          <option value="points">{cost} points</option>
+          {mine.map((m) => <option key={m} value={m}>{MATERIALS[m].icon} {MATERIALS[m].name} (have {me.inventory[m]})</option>)}
+        </select>
+      </label>
+      <button className="btn btn--sm btn--gold" disabled={!ok} title={ok ? '' : 'Not enough points'}>Ask</button>
+    </form>
+  );
+}
+
+/** Under a barter ask: its status, or a Swap button when another Iba needs something you have. */
+function BarterFoot({ id }: { id: number }) {
+  const { state, dispatch } = useGame();
+  const me = mePlayer(state)!;
+  const c = state.chat.find((x) => x.id === id)!;
+  const b = c.barter!;
+  if (!b.open) return <small className="barter__state">{c.from === me.id ? 'Answered' : 'Closed'}</small>;
+  if (c.from === me.id) return <small className="barter__state">Waiting for an offer…</small>;
+  const has = me.inventory[b.need] > 0;
+  return (
+    <button className="btn btn--sm btn--teal barter__swap" disabled={!has} title={has ? '' : `You don't have ${MATERIALS[b.need].name}`} onClick={() => dispatch({ type: 'acceptBarter', msg: id, player: me.id })}>
+      {has ? `Swap — give ${MATERIALS[b.need].icon}` : `You have no ${MATERIALS[b.need].icon}`}
+    </button>
+  );
+}
+
+function Requests() {
+  const { state } = useGame();
   const incoming = incomingRequests(state);
-  const name = (id: string) => ACTIVITIES.find((a) => a.id === id)!.name;
   return (
     <div className="req">
-      <h4>Your requests</h4>
-      {mine.length === 0 && <p className="muted small">Choose “Ask for help” on a co-op activity to send one.</p>}
-      {mine.map((r) => {
-        const yes = acceptedBy(r);
-        const waiting = state.players.filter((p) => p.id !== me.id && canReach(state, p.zone, r.zone) && !r.responses[p.id]);
-        return (
-          <div key={r.id} className="req__card">
-            <strong>{name(r.activity)}</strong>
-            <div className="req__responses">
-              {Object.entries(r.responses).map(([id, v]) => (
-                <span key={id} className={`tag ${v === 'accepted' ? 'tag--ready' : 'tag--warn'}`}>{capName(id)} {v === 'accepted' ? '✓' : '✗'}</span>
-              ))}
-              {waiting.map((p) => <span key={p.id} className="tag">{capName(p.id)} …</span>)}
-              {!Object.keys(r.responses).length && !waiting.length && <span className="small muted">Nobody is nearby right now.</span>}
-            </div>
-            <div className="row">
-              <button className="btn btn--sm btn--gold" disabled={!yes.length} onClick={() => dispatch({ type: 'startCoop', request: r.id })}>
-                Start co-op ({yes.length + 1}/{COOP_MAX})
-              </button>
-              <button className="btn btn--sm" onClick={() => { dispatch({ type: 'cancelRequest', request: r.id }); dispatch({ type: 'openActivity', id: r.activity }); }}>
-                Play solo instead
-              </button>
-              <button className="btn btn--sm btn--ghost" onClick={() => dispatch({ type: 'cancelRequest', request: r.id })}>Cancel</button>
-            </div>
-          </div>
-        );
-      })}
       <h4>Nearby requests</h4>
       {incoming.length === 0 && <p className="muted small">No open requests near you.</p>}
       {incoming.map((r) => <RequestCard key={r.id} id={r.id} />)}
@@ -137,13 +155,13 @@ export function TradeCard({ id }: { id: number }) {
   const { state, dispatch } = useGame();
   const t = state.trades.find((x) => x.id === id)!;
   const me = mePlayer(state)!;
-  const can = !t.want || me.inventory[t.want.material] >= t.want.qty;
+  const can = (!t.want || me.inventory[t.want.material] >= t.want.qty) && me.points >= (t.points ?? 0);
   return (
     <div className="req__card">
       <strong>{capName(t.from)} 🤖 offers a trade</strong>
       <p className="small">
         You get {MATERIALS[t.give.material].icon} {MATERIALS[t.give.material].name} ×{t.give.qty}
-        {t.want ? <> · you give {MATERIALS[t.want.material].icon} {MATERIALS[t.want.material].name} ×{t.want.qty}</> : ' as a gift'}
+        {t.want ? <> · you give {MATERIALS[t.want.material].icon} {MATERIALS[t.want.material].name} ×{t.want.qty}</> : t.points ? <> · you pay {t.points} points</> : ' as a gift'}
       </p>
       <div className="row">
         <button className="btn btn--sm btn--gold" disabled={!can} title={can ? '' : 'You don’t have enough'} onClick={() => dispatch({ type: 'respondTrade', trade: t.id, accept: true })}>Accept</button>
@@ -281,8 +299,10 @@ export function SocialDock() {
           <p className="dock__note">Other Ibas are simulated players on this device.</p>
         </div>
       ) : (
-        <button className="dock__fab" onClick={() => setOpen(true)}>
-          💬 Team{total > 0 && <span className="badge">{total}</span>}
+        <button className="dock__fab" onClick={() => setOpen(true)} aria-label={`Team chat${total ? `, ${total} new` : ''}`}>
+          <span className="dock__fab-icon" aria-hidden>💬</span>
+          <span className="dock__fab-label">Team</span>
+          {total > 0 && <span className="badge">{total}</span>}
         </button>
       )}
     </div>

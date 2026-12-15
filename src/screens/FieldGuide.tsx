@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { useGame } from '../game/store';
 import type { ZoneId } from '../game/types';
-import { MATERIALS, ZONES, ZONE_IDS } from '../data/content';
+import { ZONES, ZONE_IDS } from '../data/content';
 import {
-  CLIMATE, FACILITIES, FACTIONS, FLOWS, FLOW_COLOR, GEAR, LOCAL_SEASONS, ROUTE_INFO, SEASON_ICON, SEASON_NAMES, TERRAIN, WILDLIFE,
-  regionsOf, type GearId, type Terrain,
+  CLIMATE, FLOWS, FLOW_COLOR, LOCAL_SEASONS, ROUTE_INFO, SEASON_ICON, SEASON_NAMES, TERRAIN, WILDLIFE,
+  type Terrain,
 } from '../data/world';
 import { Space } from '../components/ui';
 
-type Tab = 'zones' | 'seasons' | 'flows' | 'economy' | 'factions' | 'wildlife' | 'travel';
+type Tab = 'zones' | 'seasons' | 'flows' | 'wildlife' | 'travel';
 const TABS: [Tab, string][] = [
-  ['zones', 'Zones & regions'], ['seasons', 'Seasons'], ['flows', 'Planetary flows'], ['economy', 'Supply chains'],
-  ['factions', 'Factions'], ['wildlife', 'Wildlife'], ['travel', 'Travel & gear'],
+  ['zones', 'Zones & regions'], ['seasons', 'Seasons'], ['flows', 'Planetary flows'],
+  ['wildlife', 'Wildlife'], ['travel', 'Travel'],
 ];
 
 /** The world bible, readable in-game. Everything here is the same data the simulation runs on. */
@@ -45,17 +45,6 @@ export function FieldGuide() {
                 <dt>Soil</dt><dd>{CLIMATE[zone].soil}</dd>
                 <dt>Vegetation</dt><dd>{CLIMATE[zone].vegetation}</dd>
               </dl>
-              <div className="guide__regions">
-                {regionsOf(zone).map((r) => (
-                  <article key={r.id} className="guide-card">
-                    <h4>{TERRAIN[r.terrain].icon} {r.name}</h4>
-                    <p className="muted small">{TERRAIN[r.terrain].name} · {r.elevation} · <span className={`danger--${r.danger}`}>{r.danger}</span></p>
-                    <ul>{r.observe.map((o) => <li key={o}>{o}</li>)}</ul>
-                    <p><i>{r.history}</i></p>
-                    <p className="small"><b>Water:</b> {r.water} <b>Wildlife:</b> {r.wildlife} <b>Resources:</b> {r.resources} <b>Hazard:</b> {r.hazard}</p>
-                  </article>
-                ))}
-              </div>
             </>
           )}
 
@@ -100,44 +89,6 @@ export function FieldGuide() {
             </>
           )}
 
-          {tab === 'economy' && (
-            <>
-              <p>
-                Station stock is shared by the whole planet. Scavenging adds a trickle of everything; restored facilities add much more —
-                but only while their zone has a route the Driftwood rafts can sail. Scarce materials cost more. Storms, closed routes and
-                Resource Shifts all ripple through prices.
-              </p>
-              <ul className="flow-list">
-                {Object.entries(FACILITIES).map(([task, f]) => (
-                  <li key={task}>
-                    <span className="big-icon">{MATERIALS[f.material].icon}</span>
-                    <b>{f.name}</b> <span className="muted">({ZONES[f.zone].name})</span>
-                    <small>Comes online when “{ZONES[f.zone].baseTasks.find((t) => t.id === task)?.label}” is complete. Run with {FACTIONS.find((x) => x.id === f.faction)!.name}.</small>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-
-          {tab === 'factions' && (
-            <div className="guide__regions">
-              {FACTIONS.map((f) => (
-                <article key={f.id} className="guide-card">
-                  <h4>{f.icon} {f.name}</h4>
-                  <p><i>{f.who}</i></p>
-                  <dl className="facts">
-                    <dt>Goal</dt><dd>{f.goal}</dd>
-                    <dt>Territory</dt><dd>{f.territory.length ? f.territory.map((z) => ZONES[z].name).join(', ') : 'The routes between'}</dd>
-                    <dt>Resources</dt><dd>{f.resources}</dd>
-                    <dt>Attitude</dt><dd>{f.attitude}</dd>
-                    <dt>Depends on</dt><dd>{f.depends}</dd>
-                    <dt>Relations</dt><dd>{f.relations}</dd>
-                  </dl>
-                </article>
-              ))}
-            </div>
-          )}
-
           {tab === 'wildlife' && (
             <ul className="flow-list">
               {WILDLIFE.map((w) => (
@@ -170,12 +121,6 @@ export function FieldGuide() {
               <ul className="flow-list">
                 {Object.entries(ROUTE_INFO).map(([k, r]) => (
                   <li key={k}><b>{r.name}</b> <span className="muted">({k.split('|').map((z) => ZONES[z as ZoneId].name).join(' – ')}, {r.kind})</span></li>
-                ))}
-              </ul>
-              <h4>Gear</h4>
-              <ul className="flow-list">
-                {(Object.keys(GEAR) as GearId[]).map((g) => (
-                  <li key={g}><span className="big-icon">{GEAR[g].icon}</span><b>{GEAR[g].name}</b> <small>{GEAR[g].solves}</small></li>
                 ))}
               </ul>
             </>

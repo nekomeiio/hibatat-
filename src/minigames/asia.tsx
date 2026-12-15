@@ -1,209 +1,225 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type PointerEvent as RPE } from 'react';
 import type { GameProps } from './Shell';
-import { Pad, pickOne, rand, svgPoint, useKeys, useLoop, useOnce } from './kit';
+import { BackdropFade, Pad, pickOne, rand, svgPoint, useKeys, useLoop, useOnce } from './kit';
 import { Timer, useCountdown } from './useCountdown';
 import type { IbaId } from '../game/types';
+import { ASIA_ART, JUNK_ART, MONSTER_ART, SORT_ART, STONE_ART, artSrc } from './asiaArt';
 
-const JUNK = ['#e07a5f', '#7fd3ff', '#f2c14e', '#9aa3ad', '#c084fc', '#eef0f2'];
+const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
+/** Everything that can fall or block the way: landfill junk plus the sortable rubbish. */
+const DEBRIS = [...JUNK_ART, ...SORT_ART.map((s) => ({ src: s.src, r: s.r }))];
 
 // ---------------------------------------------------------------- Landfill Escape (goal)
 
-type Drop = { id: number; lane: number; y: number; vy: number; c: string };
+const LF = { W: 1000, H: 560, GROUND: 500, G: 720, TIME: 40, MAX_HITS: 3, SPEED: 380 };
+/** Most rubbish in the air at once. */
+const MAX_AIRBORNE = 3;
+
+type Fall = { id: number; src: string; x: number; y: number; vx: number; vy: number; rot: number; spin: number; w: number; h: number; landed: number | null };
+type Puff = { id: number; x: number; t: number };
 
 export function LandfillEscape({ onFinish, me }: GameProps) {
-  const LANES = 5, laneX = (i: number) => 70 + i * 115;
-  const [lane, setLane] = useState(2);
-  const [drops, setDrops] = useState<Drop[]>([]);
-  const [progress, setProgress] = useState(0);
-  const [stun, setStun] = useState(0);
-  const [hits, setHits] = useState(0);
-  const spawn = useRef(0), id = useRef(0), laneRef = useRef(2), dropsRef = useRef<Drop[]>([]), stunRef = useRef(0);
-  laneRef.current = lane;
+  const [, setFrame] = useState(0);
+  const px = useRef(LF.W / 2), pv = useRef(0);
+  const falls = useRef<Fall[]>([]);
+  const puffs = useRef<Puff[]>([]);
+  const hits = useRef(0), inv = useRef(0), elapsed = useRef(0), spawnIn = useRef(1), nextId = useRef(0);
+  const target = useRef<number | null>(null);
+  const push = useRef(0);
+  const held = useKeys();
   const { finish, done } = useOnce(onFinish);
-
-  const move = (d: number) => setLane((l) => Math.max(0, Math.min(LANES - 1, l + d)));
-  useKeys((k) => (k === 'ArrowLeft' ? move(-1) : k === 'ArrowRight' ? move(1) : null));
+  const left = useCountdown(LF.TIME, () => finish(true, Math.max(0, 10 - hits.current * 3)));
 
   useLoop((dt) => {
     if (done.current) return;
-    stunRef.current = Math.max(0, stunRef.current - dt);
-    setStun(stunRef.current);
-    if (stunRef.current <= 0) setProgress((p) => {
-      const n = p + dt * 4.2;
-      if (n >= 100) finish(true, Math.max(0, 10 - hits * 3));
-      return Math.min(100, n);
-    });
-    spawn.current -= dt;
-    let next = dropsRef.current.map((d) => ({ ...d, y: d.y + d.vy * dt }));
-    const landed = next.filter((d) => d.y >= 250 && d.y - d.vy * dt < 250);
-    if (landed.some((d) => d.lane === laneRef.current) && stunRef.current <= 0) {
-      stunRef.current = 1.2; setStun(1.2); setHits((h) => h + 1); setProgress((p) => Math.max(0, p - 10));
+    elapsed.current += dt;
+    const t = elapsed.current / LF.TIME;
+    // Run: input sets a target speed; you get up to speed fast but not instantly.
+    const dir = (held.current.has('ArrowLeft') ? -1 : 0) + (held.current.has('ArrowRight') ? 1 : 0) + push.current
+      + (target.current !== null ? Math.sign(target.current - px.current) * (Math.abs(target.current - px.current) > 12 ? 1 : 0) : 0);
+    const want = Math.max(-1, Math.min(1, dir)) * LF.SPEED;
+    pv.current += (want - pv.current) * Math.min(1, dt * 14);
+    px.current = Math.max(60, Math.min(LF.W - 60, px.current + pv.current * dt));
+    inv.current = Math.max(0, inv.current - dt);
+
+    // Spawn: steadily more often, never stacked on top of something already falling.
+    spawnIn.current -= dt;
+    if (spawnIn.current <= 0 && falls.current.filter((f) => f.landed === null).length < MAX_AIRBORNE) {
+      spawnIn.current = rand(0.95, 1.45) * (1 - t * 0.3);
+      for (let k = 0; k < 8; k++) {
+        const x = rand(50, LF.W - 50);
+        if (falls.current.some((f) => f.landed === null && Math.abs(f.x - x) < 120)) continue;
+        const art = pickOne(DEBRIS);
+        const w = Math.min(rand(58, 88), 92 * art.r), h = Math.min(w / art.r, 92);
+        falls.current.push({ id: nextId.current++, src: art.src, x, y: -h, vx: rand(-25, 25), vy: rand(20, 90), rot: rand(0, 360), spin: rand(-200, 200), w: Math.min(w, 120), h, landed: null });
+        break;
+      }
     }
-    next = next.filter((d) => d.y < 330);
-    if (spawn.current <= 0) {
-      spawn.current = rand(0.35, 0.7);
-      next.push({ id: id.current++, lane: Math.floor(Math.random() * LANES), y: -30, vy: rand(160, 230), c: pickOne(JUNK) });
+    // Physics: gravity, spin, a bounce on landing, then it settles and fades.
+    const next: Fall[] = [];
+    for (const f of falls.current) {
+      if (f.landed === null) {
+        f.vy += LF.G * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.rot += f.spin * dt;
+        // It vanishes the moment it reaches the ground, leaving a little dust.
+        if (f.y >= LF.GROUND - f.h / 2 + 6) { puffs.current.push({ id: f.id, x: f.x, t: 0 }); continue; }
+        // Only rubbish still in the air can hurt you.
+        const top = LF.GROUND - 92;
+        if (f.landed === null && f.vy > 0 && f.y + f.h / 2 > top + 10 && Math.abs(f.x - px.current) < f.w / 2 + 26 && inv.current <= 0) {
+          hits.current += 1; inv.current = 1.3;
+          puffs.current.push({ id: f.id, x: f.x, t: 0 });
+          if (hits.current > LF.MAX_HITS) { finish(false); return; }
+          continue;
+        }
+      }
+      next.push(f);
     }
-    dropsRef.current = next;
-    setDrops(next);
+    falls.current = next;
+    puffs.current = puffs.current.map((p) => ({ ...p, t: p.t + dt })).filter((p) => p.t < 0.5);
+    setFrame((n) => (n + 1) % 1e6);
   });
 
+  const onPointer = (e: RPE<SVGSVGElement>) => { if (e.buttons) target.current = svgPoint(e, LF.W, LF.H).x; };
+  const t = elapsed.current / LF.TIME;
+  const run = Math.abs(pv.current) > 20;
+  const bob = run ? Math.abs(Math.sin(elapsed.current * 14)) * 5 : 0;
   return (
-    <div className="mg mg--city">
-      <div className="mg__stats"><span>🗑️ climb {Math.round(progress)}%</span><span className="small">Dodge falling rubbish (← →). A shadow shows where it lands.</span><span>hits {hits}</span></div>
-      <svg viewBox="0 0 600 320" className="mg-svg" onPointerDown={(e) => { const p = svgPoint(e, 600, 320); move(p.x < laneX(lane) ? -1 : 1); }}>
-        <polygon points="0,320 0,200 120,150 260,120 420,140 600,190 600,320" fill="#8a7a62" />
-        {Array.from({ length: 30 }, (_, i) => <rect key={i} x={(i * 41) % 600} y={180 + ((i * 23) % 120)} width={10} height={7} fill={JUNK[i % JUNK.length]} opacity={0.7} />)}
-        <rect x={0} y={292} width={(progress / 100) * 600} height={8} fill="#7bd389" />
-        {drops.map((d) => (
-          <g key={d.id}>
-            <ellipse cx={laneX(d.lane)} cy={262} rx={26 * Math.min(1, (d.y + 30) / 280)} ry={6} fill="#000" opacity={0.25} />
-            <rect x={laneX(d.lane) - 16} y={d.y - 12} width={32} height={24} rx={4} fill={d.c} transform={`rotate(${d.y % 360} ${laneX(d.lane)} ${d.y})`} />
+    <div className="mg mg--asia">
+      <BackdropFade src={`${ASIA_ART}/meadow.jpg`} amount={smooth((t - 0.15) / 0.85)} live />
+      <Timer left={left} total={LF.TIME} />
+      <div className="mg__stats">
+        <span>🗑️ escape {Math.round(Math.min(1, t) * 100)}%</span>
+        <span className="small">Run with ← → (or hold where you want to go). Shadows show where rubbish will land — keep moving.</span>
+        <span className={hits.current >= LF.MAX_HITS ? 'is-warn' : ''}>hits {hits.current}/{LF.MAX_HITS}</span>
+      </div>
+      <svg viewBox={`0 0 ${LF.W} ${LF.H}`} className="mg-svg landfill" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); target.current = svgPoint(e, LF.W, LF.H).x; }} onPointerMove={onPointer} onPointerUp={() => (target.current = null)} onPointerCancel={() => (target.current = null)}>
+        {/* Landing shadows grow as rubbish gets closer. */}
+        {falls.current.filter((f) => f.landed === null).map((f) => {
+          const k = Math.max(0, Math.min(1, (f.y + f.h) / (LF.GROUND + f.h)));
+          return <ellipse key={`s${f.id}`} cx={f.x} cy={LF.GROUND + 6} rx={(f.w / 2) * (0.4 + k * 0.7)} ry={7 + k * 4} fill="#1a0f05" opacity={0.15 + k * 0.35} />;
+        })}
+        {puffs.current.map((p) => <circle key={`p${p.id}`} cx={p.x} cy={LF.GROUND} r={14 + p.t * 70} fill="#c8b08a" opacity={0.5 * (1 - p.t / 0.5)} />)}
+        {falls.current.map((f) => (
+          <g key={f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rot})`}>
+            <image href={artSrc(f.src)} x={-f.w / 2} y={-f.h / 2} width={f.w} height={f.h} />
           </g>
         ))}
-        <image href={`/ibas/${me}.png`} x={laneX(lane) - 34} y={196} width={68} height={68} opacity={stun > 0 ? 0.5 : 1} className={stun > 0 ? 'mg-wobble' : ''} />
+        <g transform={`translate(${px.current} ${LF.GROUND - bob})`} opacity={inv.current > 0 && Math.floor(inv.current * 10) % 2 ? 0.4 : 1}>
+          <ellipse cx={0} cy={bob + 4} rx={30} ry={7} fill="#1a0f05" opacity={0.3} />
+          <image href={`/ibas/${me}.png`} x={-48} y={-94} width={96} height={96} transform={pv.current < -20 ? 'scale(-1 1)' : undefined} />
+        </g>
       </svg>
-      <Pad onDir={(k) => move(k === 'ArrowLeft' ? -1 : 1)} keys={['ArrowLeft', 'ArrowRight']} />
+      <Pad onDir={(k) => { push.current = k === 'ArrowLeft' ? -1 : 1; setTimeout(() => (push.current = 0), 180); }} keys={['ArrowLeft', 'ArrowRight']} />
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Garbage Monster (timed)
 
-type Obs = { id: number; x: number; w: number; h: number; c: string };
-const RUN_TIME = 30;
+const GM = { W: 1000, H: 500, GROUND: 430, G: 2300, JUMP: 820, TIME: 30, PX: 430 };
+/** The monster's two spots: chasing (well in view) and closer (right behind you, for 3 s after a hit). */
+const MON_H = 240, MON_W = MON_H * MONSTER_ART.r;
+const MON_CHASE = 300 - MON_W, MON_CLOSE = GM.PX - 46 - MON_W - 16;
+const MON_CLOSE_FOR = 3;
+const OBSTACLES = [...JUNK_ART, ...STONE_ART, ...STONE_ART];
+
+type Obs = { id: number; src: string; x: number; w: number; h: number };
+type Bit = { id: number; src: string; r: number; x: number; y: number; vx: number; vy: number; rot: number; spin: number; s: number };
+type Pebble = { id: number; src: string; r: number; x: number; s: number };
 
 export function GarbageMonster({ onFinish, me }: GameProps) {
-  const [y, setY] = useState(0);
-  const vy = useRef(0);
-  const [obs, setObs] = useState<Obs[]>([]);
-  const [lives, setLives] = useState(3);
-  const [inv, setInv] = useState(0);
-  const speed = useRef(260), spawn = useRef(1), id = useRef(0), yRef = useRef(0), obsRef = useRef<Obs[]>([]), invRef = useRef(0), livesRef = useRef(3);
+  const [, setFrame] = useState(0);
+  const y = useRef(0), vy = useRef(0);
+  const obs = useRef<Obs[]>([]);
+  const bits = useRef<Bit[]>([]);
+  const pebbles = useRef<Pebble[]>(Array.from({ length: 9 }, (_, i) => ({ id: i, ...pickOne(STONE_ART), x: i * 120 + rand(0, 60), s: rand(14, 26) })));
+  const lives = useRef(3), inv = useRef(0), elapsed = useRef(0);
+  const monX = useRef(MON_CHASE), monV = useRef(0), closeFor = useRef(0);
+  const speed = useRef(330), gap = useRef(0.6), nextId = useRef(100), bitIn = useRef(0.4);
   const { finish, done } = useOnce(onFinish);
-  const left = useCountdown(RUN_TIME, () => finish(true, lives === 3 ? 10 : 0));
+  const left = useCountdown(GM.TIME, () => finish(true, lives.current === 3 ? 10 : 0));
 
-  const jump = () => { if (yRef.current <= 0.5 && !done.current) vy.current = 520; };
+  const jump = () => { if (y.current <= 0.5 && !done.current) vy.current = GM.JUMP; };
   useKeys((k) => (k === ' ' || k === 'ArrowUp') && jump());
+  const monsterX = () => monX.current;
 
   useLoop((dt) => {
     if (done.current) return;
-    vy.current -= 1300 * dt;
-    yRef.current = Math.max(0, yRef.current + vy.current * dt);
-    if (yRef.current === 0) vy.current = 0;
-    setY(yRef.current);
-    invRef.current = Math.max(0, invRef.current - dt);
-    setInv(invRef.current);
-    speed.current += dt * 6;
-    spawn.current -= dt;
-    let next = obsRef.current.map((o) => ({ ...o, x: o.x - speed.current * dt })).filter((o) => o.x > -60);
-    if (spawn.current <= 0) {
-      spawn.current = rand(0.9, 1.6);
-      next.push({ id: id.current++, x: 640, w: rand(26, 46), h: rand(26, 50), c: pickOne(JUNK) });
+    elapsed.current += dt;
+    // Jump arc under gravity.
+    vy.current -= GM.G * dt;
+    y.current = Math.max(0, y.current + vy.current * dt);
+    if (y.current === 0) vy.current = Math.max(0, vy.current);
+    inv.current = Math.max(0, inv.current - dt);
+    // The monster eases toward its spot like something heavy: a spring with damping.
+    closeFor.current = Math.max(0, closeFor.current - dt);
+    const targetX = closeFor.current > 0 ? MON_CLOSE : MON_CHASE;
+    monV.current += ((targetX - monX.current) * 18 - monV.current * 8) * dt;
+    monX.current += monV.current * dt;
+    speed.current += dt * 7;
+    // Obstacles scroll in; the next one never arrives before you've landed from the last jump.
+    gap.current -= dt;
+    let next = obs.current.map((o) => ({ ...o, x: o.x - speed.current * dt })).filter((o) => o.x > -150);
+    if (gap.current <= 0) {
+      const art = pickOne(OBSTACLES);
+      const h = rand(40, 74), w = Math.min(h * art.r, 120);
+      next.push({ id: nextId.current++, src: art.src, x: GM.W + 80, w, h: w / art.r });
+      gap.current = rand(0.95, 1.6) * (330 / speed.current) + 0.25;
     }
-    const hit = next.find((o) => o.x < 172 && o.x + o.w > 128 && yRef.current < o.h - 4);
-    if (hit && invRef.current <= 0) {
-      invRef.current = 1.2;
+    // Hitbox a little smaller than the art so near-misses feel fair.
+    const hit = next.find((o) => o.x - o.w / 2 + 10 < GM.PX + 28 && o.x + o.w / 2 - 10 > GM.PX - 28 && y.current < o.h - 12);
+    if (hit && inv.current <= 0) {
+      inv.current = 1.3; closeFor.current = MON_CLOSE_FOR;
       next = next.filter((o) => o !== hit);
-      livesRef.current -= 1;
-      setLives(livesRef.current);
-      if (livesRef.current <= 0) finish(false);
+      lives.current -= 1;
+      if (lives.current <= 0) { finish(false); return; }
     }
-    obsRef.current = next;
-    setObs(next);
+    obs.current = next;
+    pebbles.current = pebbles.current.map((p) => (p.x < -60 ? { ...p, ...pickOne(STONE_ART), x: GM.W + rand(20, 120), s: rand(14, 26) } : { ...p, x: p.x - speed.current * dt }));
+    // The monster sheds rubbish as it lumbers along; it falls and tumbles like real debris.
+    bitIn.current -= dt;
+    if (bitIn.current <= 0) {
+      bitIn.current = rand(0.35, 0.8);
+      const art = pickOne(DEBRIS);
+      bits.current.push({ id: nextId.current++, src: art.src, r: art.r, x: monsterX() + rand(140, 300), y: GM.GROUND - rand(150, 230), vx: rand(-60, 40), vy: rand(-80, 20), rot: rand(0, 360), spin: rand(-260, 260), s: rand(18, 30) });
+    }
+    bits.current = bits.current.map((b) => {
+      const n = { ...b, vy: b.vy + GM.G * 0.45 * dt, x: b.x + (b.vx - speed.current * 0.6) * dt, rot: b.rot + b.spin * dt };
+      n.y = b.y + n.vy * dt;
+      if (n.y > GM.GROUND - n.s / 2) { n.y = GM.GROUND - n.s / 2; n.vy = -n.vy * 0.3; n.spin *= 0.5; }
+      return n;
+    }).filter((b) => b.x > -60);
+    setFrame((n) => (n + 1) % 1e6);
   });
 
-  const monsterX = -60 + (3 - lives) * 38;
+  const tt = elapsed.current;
+  const mh = MON_H, mw = MON_W;
+  const lean = Math.max(-6, Math.min(4, -monV.current / 60));
+  const onGround = y.current <= 0.5;
   return (
-    <div className="mg mg--city" onPointerDown={jump}>
-      <Timer left={left} total={RUN_TIME} />
-      <div className="mg__stats"><span>{'💚'.repeat(Math.max(0, lives))}</span><span className="small">Run! Jump the rubble (Space or tap). Each hit lets the monster closer.</span></div>
-      <svg viewBox="0 0 600 300" className="mg-svg">
-        {[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} x={((i * 130 - (done.current ? 0 : performance.now() / 20)) % 780 + 780) % 780 - 90} y={60 + (i % 3) * 20} width={70} height={200} fill="#6d6873" opacity={0.6} />)}
-        <rect x={0} y={260} width={600} height={40} fill="#5a5560" />
-        <g transform={`translate(${monsterX} 120)`} className="mg-monster">
-          <polygon points="0,140 20,30 70,0 130,20 150,140" fill="#6f6250" />
-          {Array.from({ length: 10 }, (_, i) => <rect key={i} x={20 + ((i * 29) % 110)} y={30 + ((i * 17) % 100)} width={14} height={10} fill={JUNK[i % JUNK.length]} />)}
-          <circle cx={110} cy={50} r={8} fill="#ff5a3c" /><circle cx={84} cy={46} r={6} fill="#ff5a3c" />
+    <div className="mg mg--asia" onPointerDown={(e: RPE<HTMLDivElement>) => { e.preventDefault(); jump(); }}>
+      <BackdropFade src={`${ASIA_ART}/meadow.jpg`} amount={smooth((tt / GM.TIME - 0.15) / 0.85)} live />
+      <Timer left={left} total={GM.TIME} />
+      <div className="mg__stats"><span>{'💚'.repeat(Math.max(0, lives.current))}</span><span className="small">Run! Jump the rubble (Space, ↑ or tap). Every hit lets the monster closer.</span></div>
+      <svg viewBox={`0 0 ${GM.W} ${GM.H}`} className="mg-svg monster-run">
+        {pebbles.current.map((p) => <image key={p.id} href={p.src} x={p.x} y={GM.GROUND + 10 + (p.id % 3) * 14} width={p.s * p.r} height={p.s} opacity={0.85} />)}
+        {/* The monster: bobbing, swaying, reaching for you. */}
+        <g transform={`translate(${monsterX()} ${GM.GROUND - mh + 26 + Math.sin(tt * 3.2) * 6}) rotate(${Math.sin(tt * 1.6) * 3 + lean} ${mw / 2} ${mh})`}>
+          <ellipse cx={mw / 2} cy={mh - 8} rx={mw * 0.36} ry={16} fill="#1a0f05" opacity={0.3} />
+          <image href={MONSTER_ART.src} x={0} y={0} width={mw} height={mh} />
         </g>
-        {obs.map((o) => <rect key={o.id} x={o.x} y={260 - o.h} width={o.w} height={o.h} rx={4} fill={o.c} />)}
-        <image href={`/ibas/${me as IbaId}.png`} x={116} y={190 - y} width={70} height={70} opacity={inv > 0 ? 0.55 : 1} />
-      </svg>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- Catch the Rubbish (relaxed, co-op)
-
-type Fall = { id: number; x: number; y: number; vy: number; c: string };
-
-export function CatchRubbish({ onFinish, partners, me }: GameProps) {
-  const GOAL = 18 + partners.length * 8;
-  const [binX, setBinX] = useState(300);
-  const [helpers, setHelpers] = useState<Record<string, number>>(() => Object.fromEntries(partners.map((p, i) => [p, 150 + i * 300])));
-  const [items, setItems] = useState<Fall[]>([]);
-  const [caught, setCaught] = useState<Record<string, number>>({});
-  const spawn = useRef(0), id = useRef(0), binRef = useRef(300), itemsRef = useRef<Fall[]>([]), caughtRef = useRef<Record<string, number>>({});
-  const helpersRef = useRef(helpers);
-  binRef.current = binX;
-  const { finish, done } = useOnce(onFinish);
-  const total = Object.values(caught).reduce((a, b) => a + b, 0);
-  const held = useKeys();
-
-  useLoop((dt) => {
-    if (done.current) return;
-    if (held.current.has('ArrowLeft')) setBinX((x) => Math.max(40, x - 420 * dt));
-    if (held.current.has('ArrowRight')) setBinX((x) => Math.min(560, x + 420 * dt));
-    spawn.current -= dt;
-    const next = itemsRef.current.map((it) => ({ ...it, y: it.y + it.vy * dt }));
-    const keep: Fall[] = [];
-    const credit: Record<string, number> = {};
-    for (const it of next) {
-      if (it.y >= 262 && it.y < 290) {
-        const who = Math.abs(it.x - binRef.current) < 46 ? 'me' : Object.entries(helpersRef.current).find(([, hx]) => Math.abs(it.x - hx) < 40)?.[0];
-        if (who) { credit[who] = (credit[who] ?? 0) + 1; continue; }
-      }
-      if (it.y < 330) keep.push(it);
-    }
-    if (Object.keys(credit).length) {
-      const n = { ...caughtRef.current };
-      for (const [k, v] of Object.entries(credit)) n[k] = (n[k] ?? 0) + v;
-      caughtRef.current = n;
-      setCaught(n);
-      const sum = Object.values(n).reduce((a, b) => a + b, 0);
-      if (sum >= GOAL) finish(true, 0, partners.length ? (n.me ?? 0) / sum : undefined);
-    }
-    if (spawn.current <= 0) {
-      spawn.current = rand(0.4, 0.8) / (1 + partners.length * 0.5);
-      keep.push({ id: id.current++, x: rand(40, 560), y: -20, vy: rand(110, 170), c: pickOne(JUNK) });
-    }
-    itemsRef.current = keep;
-    setItems(keep);
-    // Simulated partners drift toward the nearest falling item the player isn't already under.
-    const h = { ...helpersRef.current };
-    for (const p of Object.keys(h)) {
-      const target = keep.filter((it) => it.y > 80).sort((a, b) => b.y - a.y).find((it) => Math.abs(it.x - binRef.current) > 60);
-      if (target) h[p] += Math.sign(target.x - h[p]) * Math.min(Math.abs(target.x - h[p]), 260 * dt);
-    }
-    helpersRef.current = h;
-    setHelpers(h);
-  });
-
-  return (
-    <div className="mg mg--city">
-      <div className="mg__stats"><span>🧺 {total}/{GOAL}</span><span className="small">Move the bin with your pointer or ← →. Misses are fine — the river will bring more.</span><span>you {caught.me ?? 0}</span></div>
-      <svg viewBox="0 0 600 320" className="mg-svg" onPointerMove={(e) => setBinX(Math.max(40, Math.min(560, svgPoint(e, 600, 320).x)))}>
-        <path d="M0 290 Q150 270 300 290 T600 288 V320 H0 Z" fill="#5f8a8a" />
-        {items.map((it) => <rect key={it.id} x={it.x - 9} y={it.y - 7} width={18} height={14} rx={3} fill={it.c} transform={`rotate(${it.y * 2} ${it.x} ${it.y})`} />)}
-        {Object.entries(helpers).map(([p, x]) => (
-          <g key={p}>
-            <path d={`M${x - 34} 262 L${x + 34} 262 L${x + 26} 300 L${x - 26} 300 Z`} fill="#4f8f5a" />
-            <image href={`/ibas/${p}.png`} x={x - 20} y={222} width={40} height={40} />
+        {bits.current.map((b) => (
+          <g key={b.id} transform={`translate(${b.x} ${b.y}) rotate(${b.rot})`}><image href={artSrc(b.src)} x={(-b.s * b.r) / 2} y={-b.s / 2} width={b.s * b.r} height={b.s} /></g>
+        ))}
+        {obs.current.map((o) => (
+          <g key={o.id}>
+            <ellipse cx={o.x} cy={GM.GROUND + 4} rx={o.w * 0.45} ry={6} fill="#1a0f05" opacity={0.3} />
+            <image href={artSrc(o.src)} x={o.x - o.w / 2} y={GM.GROUND - o.h + 6} width={o.w} height={o.h} />
           </g>
         ))}
-        <path d={`M${binX - 44} 262 L${binX + 44} 262 L${binX + 34} 304 L${binX - 34} 304 Z`} fill="#2f7a3e" />
-        <rect x={binX - 48} y={256} width={96} height={8} rx={3} fill="#3f9a4f" />
-        <image href={`/ibas/${me}.png`} x={binX - 24} y={208} width={48} height={48} />
+        <g transform={`translate(${GM.PX} ${GM.GROUND - y.current - (onGround ? Math.abs(Math.sin(tt * 15)) * 6 : 0)})`} opacity={inv.current > 0 && Math.floor(inv.current * 10) % 2 ? 0.4 : 1}>
+          <ellipse cx={0} cy={y.current + 4} rx={30 * Math.max(0.4, 1 - y.current / 300)} ry={7} fill="#1a0f05" opacity={0.3} />
+          <image href={`/ibas/${me as IbaId}.png`} x={-46} y={-90} width={92} height={92} />
+        </g>
       </svg>
     </div>
   );

@@ -1,9 +1,38 @@
 import { useMemo, useRef, useState } from 'react';
 import type { GameProps } from './Shell';
-import { Pad, useKeys, useLoop, useOnce } from './kit';
-import { Timer, useCountdown } from './useCountdown';
+import { BackdropFade, rand, useKeys, useLoop, useOnce } from './kit';
 
-// ---------------------------------------------------------------- The Water Carrier (goal)
+// ---------------------------------------------------------------- Fill Don't Spill (goal)
+
+const ART = '/games/africa';
+/** Small stones from the supplied rock sheet, with their width/height ratios. */
+const STONES: [string, number][] = [[0, 200 / 107], [1, 200 / 131], [2, 120 / 68], [3, 138 / 56], [4, 72 / 40], [5, 66 / 34]].map(([i, r]) => [`${ART}/stone-${i}.webp`, r]);
+/** The water pot sprite, 36 wide, with its base at the pivot (0, 0) on top of the head. */
+const POT = { w: 36, h: 36 / (202 / 240) };
+const POT_Y = -POT.h;
+/** Where each Iba's head starts within its 70-unit sprite (clips and buns reach higher on some). */
+const HEAD_TOP: Record<string, number> = { giba: 11.6, hiba: 7.7, miba: 11.1, shuba: 2.2, siba: 11.6, viba: 4.9 };
+/** Rim lips and the water opening, measured on the 202×240 sprite. */
+const LIP = { x: (159 / 202) * POT.w - POT.w / 2, y: POT_Y + (12 / 240) * POT.h };
+const MOUTH = { cx: (102 / 202) * POT.w - POT.w / 2, cy: POT_Y + (16.5 / 240) * POT.h, rx: (42 / 202) * POT.w, ry: (9.5 / 240) * POT.h };
+
+/** A quadratic water ribbon from the pot's lip to the ground, tapering wider as it falls. */
+function stream(x0: number, y0: number, cx: number, cy: number, x1: number, y1: number, w0: number, w1: number) {
+  const left: string[] = [], right: string[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8, u = 1 - t;
+    const x = u * u * x0 + 2 * u * t * cx + t * t * x1, y = u * u * y0 + 2 * u * t * cy + t * t * y1;
+    const dx = 2 * u * (cx - x0) + 2 * t * (x1 - cx), dy = 2 * u * (cy - y0) + 2 * t * (y1 - cy);
+    const n = Math.hypot(dx, dy) || 1, w = (w0 + (w1 - w0) * t) / 2;
+    // Facet wobble keeps it low-poly rather than a perfect tube.
+    const j = i % 2 ? 0.6 : -0.4;
+    left.push(`${x - (dy / n) * (w + j)},${y + (dx / n) * (w + j)}`);
+    right.unshift(`${x + (dy / n) * (w - j)},${y - (dx / n) * (w - j)}`);
+  }
+  return [...left, ...right].join(' ');
+}
+/** The path scrolls 12 world units per metre; 100 m plus one screen of scenery. */
+const PATH_LEN = 100 * 12 + 600;
 
 export function WaterCarrier({ onFinish, me }: GameProps) {
   const [dist, setDist] = useState(0);
@@ -14,6 +43,30 @@ export function WaterCarrier({ onFinish, me }: GameProps) {
   const push = useRef(0);
   const { finish, done } = useOnce(onFinish);
   const ground = (x: number) => 230 + Math.sin(x / 70) * 14 + Math.sin(x / 23) * 6;
+  // Small stones scattered at random along the path, different every run.
+  const rocks = useMemo(() => Array.from({ length: 16 }, (_, i) => {
+    const [src, ratio] = STONES[Math.floor(Math.random() * STONES.length)];
+    const w = rand(18, 32);
+    return { id: i, src, wx: 300 + (i + rand(0.1, 0.9)) * ((PATH_LEN - 300) / 16), w, h: w / ratio };
+  }), []);
+  // The Iba steps up and over any stone passing under its feet, with a small walking bob.
+  const lift = rocks.reduce((m, r) => {
+    const dx = (r.wx - dist * 12 - 230) / (r.w / 2 + 10);
+    return Math.abs(dx) < 1 ? Math.max(m, r.h * 0.75 * (Math.cos(dx * Math.PI) + 1) / 2) : m;
+  }, 0);
+  const bob = Math.abs(Math.sin(t.current * 8)) * 2;
+  const baseY = ground(230 + dist * 12) - 70 - lift - bob;
+  const headY = -6 + (HEAD_TOP[me] ?? 8) + 2;
+  // Where the low lip of the tilted pot is, in scene coordinates, and how hard it's pouring.
+  const side = Math.sign(tilt) || 1;
+  const spilling = Math.abs(tilt) > 24 && water > 0;
+  const pour = Math.min(1, Math.max(0.2, (Math.abs(tilt) - 24) / 18));
+  const rad = (tilt * Math.PI) / 180, lx = side * LIP.x, ly = LIP.y;
+  const lip = { x: 230 + lx * Math.cos(rad) - ly * Math.sin(rad), y: baseY + headY + lx * Math.sin(rad) + ly * Math.cos(rad) };
+  // Water leaves the lip moving outward, then gravity curves it down.
+  const arc = { x: lip.x + side * (12 + pour * 14), y: lip.y - 3 };
+  const landX = lip.x + side * (20 + pour * 18);
+  const landY = ground(landX + dist * 12) + 2;
 
   useLoop((dt) => {
     if (done.current) return;
@@ -37,20 +90,59 @@ export function WaterCarrier({ onFinish, me }: GameProps) {
 
   return (
     <div className="mg mg--desert">
+      {/* The second half of the walk turns from dry desert to green savanna. */}
+      <BackdropFade src={`${ART}/savanna.jpg`} amount={(dist - 50) / 50} live />
       <div className="mg__stats"><span>🏺 water {Math.round(water)}%</span><span className="small">Keep the pot level with ← → (or hold the buttons). Deliver at least 30%.</span><span>{Math.round(dist)}m / 100m</span></div>
       <svg viewBox="0 0 600 300" className="mg-svg">
-        <path d={`M0 300 ${Array.from({ length: 61 }, (_, i) => `L${i * 10} ${ground(i * 10 + dist * 12)}`).join(' ')} L600 300 Z`} fill="#e0a95a" />
-        {[0, 1, 2, 3].map((i) => { const rx = ((i * 190 - dist * 12) % 760 + 760) % 760 - 80; return <path key={i} d={`M${rx} ${ground(rx + dist * 12) - 2} l10 -14 l14 4 l4 10 Z`} fill="#a8957a" />; })}
-        <rect x={20} y={20} width={560 * (dist / 100)} height={6} rx={3} fill="#5fb7d9" />
+        <defs>
+          <linearGradient id="carrier-ground" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#8a5530" />
+            <stop offset="1" stopColor="#5c3519" />
+          </linearGradient>
+          {/* Soften the path's edges so it blends into the backdrop instead of ending in a box. */}
+          <linearGradient id="carrier-fade-x" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor="#fff" stopOpacity={0} /><stop offset="0.05" stopColor="#fff" /><stop offset="0.95" stopColor="#fff" /><stop offset="1" stopColor="#fff" stopOpacity={0} />
+          </linearGradient>
+          <linearGradient id="carrier-fade-y" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0.92" stopColor="#fff" /><stop offset="1" stopColor="#fff" stopOpacity={0} />
+          </linearGradient>
+          <mask id="carrier-mask-x"><rect width="600" height="300" fill="url(#carrier-fade-x)" /></mask>
+          <mask id="carrier-mask-y"><rect width="600" height="300" fill="url(#carrier-fade-y)" /></mask>
+        </defs>
+        <g mask="url(#carrier-mask-x)"><g mask="url(#carrier-mask-y)">
+        {rocks.map((r) => {
+          const x = r.wx - dist * 12;
+          if (x < -r.w || x > 600 + r.w) return null;
+          return <image key={r.id} href={r.src} x={x - r.w / 2} y={ground(r.wx) - r.h + r.h * 0.18} width={r.w} height={r.h} />;
+        })}
+        <path d={`M0 300 ${Array.from({ length: 61 }, (_, i) => `L${i * 10} ${ground(i * 10 + dist * 12)}`).join(' ')} L600 300 Z`} fill="url(#carrier-ground)" />
+        <path d={`M0 ${ground(dist * 12)} ${Array.from({ length: 61 }, (_, i) => `L${i * 10} ${ground(i * 10 + dist * 12)}`).join(' ')}`} fill="none" stroke="#b07a45" strokeWidth={3} strokeLinejoin="round" />
+        </g></g>
+        <rect x={20} y={20} width={560 * Math.max(0, Math.min(1, dist / 100))} height={6} rx={3} fill="#5fb7d9" />
         <circle cx={580} cy={23} r={9} fill="#5fb7d9" />
-        <g transform={`translate(230 ${ground(230 + dist * 12) - 70})`}>
+        <g transform={`translate(230 ${baseY})`}>
           <image href={`/ibas/${me}.png`} x={-34} y={-6} width={70} height={70} />
-          <g transform={`rotate(${tilt} 0 -4)`}>
-            <path d="M-20 -4 Q-24 -36 0 -40 Q24 -36 20 -4 Z" fill="#b5653a" />
-            <ellipse cx={0} cy={-38} rx={12} ry={4} fill="#7fc7e8" opacity={water / 100} />
-            {Math.abs(tilt) > 24 && <path d={`M${Math.sign(tilt) * 14} -36 q${Math.sign(tilt) * 12} 10 ${Math.sign(tilt) * 10} 30`} stroke="#7fc7e8" strokeWidth={4} fill="none" />}
+          <g transform={`translate(0 ${headY}) rotate(${tilt})`}>
+            <image href={`${ART}/pot.webp`} x={-POT.w / 2} y={POT_Y} width={POT.w} height={POT.h} />
+            {/* The water in the mouth darkens away as the pot empties. */}
+            <ellipse cx={MOUTH.cx} cy={MOUTH.cy} rx={MOUTH.rx} ry={MOUTH.ry} fill="#5a2c16" opacity={(1 - water / 100) * 0.9} />
           </g>
         </g>
+        {spilling && (
+          <g className="spill">
+            {/* Faceted puddle where it lands: two tones, like the low-poly reference. */}
+            <polygon points={`${landX - 14 - pour * 10},${landY + 1} ${landX - 6},${landY - 3} ${landX + 7},${landY - 2.5} ${landX + 15 + pour * 10},${landY + 1} ${landX + 6},${landY + 4} ${landX - 9},${landY + 3.5}`} fill="#3f96d4" className="spill__puddle" />
+            <polygon points={`${landX - 7},${landY} ${landX},${landY - 2} ${landX + 8},${landY - 1} ${landX + 2},${landY + 2}`} fill="#8fd6f6" className="spill__puddle" />
+            <polygon points={stream(lip.x, lip.y, arc.x, arc.y, landX, landY, 5 + pour * 3, 8 + pour * 6)} fill="#3f96d4" />
+            <polygon points={stream(lip.x, lip.y, arc.x, arc.y, landX, landY, 2.4 + pour * 1.5, 3.5 + pour * 3)} fill="#8fd6f6" opacity={0.9} />
+            <path d={`M${lip.x} ${lip.y} Q${arc.x} ${arc.y} ${landX} ${landY}`} fill="none" stroke="#e8f9ff" strokeWidth={1.1} strokeDasharray="4 7" className="spill__flow" />
+            {/* Droplets breaking off the stream and bouncing up from the splash. */}
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <path key={i} d="M0 -3.2 L2.2 0.4 L0 3 L-2.2 0.4 Z" fill={i % 2 ? '#8fd6f6' : '#4aa8e0'} className="spill__drop"
+                style={{ transform: `translate(${landX + side * (i < 3 ? -6 - i * 2 : 6 + (i - 3) * 5)}px, ${i < 3 ? (lip.y + landY) / 2 + i * 6 : landY - 6 - (i - 3) * 4}px)`, animationDelay: `${i * 0.11}s` }} />
+            ))}
+          </g>
+        )}
         <g transform="translate(300 60)">
           <rect x={-80} y={-6} width={160} height={12} rx={6} fill="#fff8e8" opacity={0.7} />
           <rect x={-40} y={-6} width={80} height={12} fill="#7bd389" opacity={0.7} />
@@ -62,160 +154,6 @@ export function WaterCarrier({ onFinish, me }: GameProps) {
           <button key={d} className="btn btn--sm" onPointerDown={() => (push.current = d)} onPointerUp={() => (push.current = 0)} onPointerLeave={() => (push.current = 0)}>{d < 0 ? '← lean' : 'lean →'}</button>
         ))}
       </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- Beat the Heat (timed)
-
-const HEAT_TIME = 30, COLS = 6;
-
-export function BeatHeat({ onFinish, me }: GameProps) {
-  const [col, setCol] = useState(0);
-  const [shade, setShade] = useState<number[]>([1, 4]);
-  const [warn, setWarn] = useState<number[]>([]);
-  const [burn, setBurn] = useState<number[]>([]);
-  const [heat, setHeat] = useState(0);
-  const phase = useRef(1.4), colRef = useRef(0), shadeRef = useRef([1, 4]), shadeT = useRef(6), warnRef = useRef<number[]>([]);
-  colRef.current = col;
-  const { finish, done } = useOnce(onFinish);
-  const left = useCountdown(HEAT_TIME, () => finish(true, heat === 0 ? 10 : 0));
-  const move = (d: number) => setCol((c) => Math.max(0, Math.min(COLS - 1, c + d)));
-  useKeys((k) => (k === 'ArrowLeft' ? move(-1) : k === 'ArrowRight' ? move(1) : null));
-
-  useLoop((dt) => {
-    if (done.current) return;
-    shadeT.current -= dt;
-    if (shadeT.current <= 0) {
-      // Shade shifts as the sun moves across the sky.
-      shadeT.current = 6;
-      const a = Math.floor(Math.random() * COLS);
-      shadeRef.current = [a, (a + 2 + Math.floor(Math.random() * 3)) % COLS];
-      setShade(shadeRef.current);
-    }
-    phase.current -= dt;
-    if (phase.current <= 0) {
-      if (!warnRef.current.length) {
-        const n = 3 + Math.floor(Math.random() * 2);
-        warnRef.current = [...Array(COLS).keys()].sort(() => Math.random() - 0.5).slice(0, n);
-        setWarn(warnRef.current);
-        setBurn([]);
-        phase.current = 1.1;
-      } else {
-        const struck = warnRef.current;
-        setBurn(struck);
-        setWarn([]);
-        warnRef.current = [];
-        if (struck.includes(colRef.current) && !shadeRef.current.includes(colRef.current)) {
-          setHeat((h) => { if (h + 1 >= 3) finish(false); return h + 1; });
-        }
-        phase.current = 1.1;
-      }
-    }
-  });
-
-  const cx = (i: number) => 60 + i * 96;
-  return (
-    <div className="mg mg--desert">
-      <Timer left={left} total={HEAT_TIME} />
-      <div className="mg__stats"><span>🔥 heat {heat}/3</span><span className="small">Red columns are about to be hit. Reach shade (rock or tree) or a safe column.</span></div>
-      <svg viewBox="0 0 600 300" className="mg-svg">
-        <rect width="600" height="300" fill="#ffe2a8" />
-        <circle cx={540} cy={40} r={26} fill="#ffcf5c" />
-        {[...Array(COLS).keys()].map((i) => (
-          <g key={i} onPointerDown={() => setCol(i)} style={{ cursor: 'pointer' }}>
-            <rect x={cx(i) - 46} y={0} width={92} height={300} fill={burn.includes(i) ? '#ff7a3c' : warn.includes(i) ? '#ffb38a' : 'transparent'} opacity={burn.includes(i) ? 0.75 : 0.5} className={warn.includes(i) ? 'lp-pulse' : ''} />
-            {shade.includes(i) && (i % 2
-              ? <g><rect x={cx(i) - 4} y={178} width={8} height={60} fill="#6b4428" /><polygon points={`${cx(i) - 40},${185} ${cx(i)},${160} ${cx(i) + 40},${185}`} fill="#7fae3a" /></g>
-              : <polygon points={`${cx(i) - 36},240 ${cx(i) - 24},200 ${cx(i) + 10},190 ${cx(i) + 34},240`} fill="#a8957a" />)}
-          </g>
-        ))}
-        <rect y={238} width={600} height={62} fill="#e0a95a" />
-        <image href={`/ibas/${me}.png`} x={cx(col) - 32} y={176} width={64} height={64} className={burn.includes(col) && !shade.includes(col) ? 'mg-wobble' : ''} />
-      </svg>
-      <Pad onDir={(k) => move(k === 'ArrowLeft' ? -1 : 1)} keys={['ArrowLeft', 'ArrowRight']} />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- The Last Water Source (goal)
-
-const GW = 9, GH = 6;
-type Cell = 'sand' | 'rock';
-
-function makeDesert() {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const grid: Cell[][] = Array.from({ length: GH }, () => Array.from({ length: GW }, () => (Math.random() < 0.22 ? 'rock' : 'sand')));
-    grid[2][0] = 'sand'; grid[3][GW - 1] = 'sand';
-    // Make sure there's a rock-free path from the start to the spring.
-    const seen = new Set(['2,0']); const q: [number, number][] = [[2, 0]];
-    while (q.length) {
-      const [r, c] = q.shift()!;
-      for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nr = r + dr, nc = c + dc, k = `${nr},${nc}`;
-        if (grid[nr]?.[nc] === 'sand' && !seen.has(k)) { seen.add(k); q.push([nr, nc]); }
-      }
-    }
-    if (seen.has(`3,${GW - 1}`)) return grid;
-  }
-  return Array.from({ length: GH }, () => Array.from({ length: GW }, (): Cell => 'sand'));
-}
-
-export function LastWater({ onFinish, me }: GameProps) {
-  const grid = useMemo(makeDesert, []);
-  const placePits = (avoid: [number, number]) => {
-    const pits = new Set<string>();
-    while (pits.size < 7) {
-      const r = Math.floor(Math.random() * GH), c = 1 + Math.floor(Math.random() * (GW - 2));
-      if (grid[r][c] === 'sand' && !(r === avoid[0] && c === avoid[1])) pits.add(`${r},${c}`);
-    }
-    return pits;
-  };
-  const [pos, setPos] = useState<[number, number]>([2, 0]);
-  const [pits, setPits] = useState(() => placePits([2, 0]));
-  const [sips, setSips] = useState(18);
-  const [moves, setMoves] = useState(0);
-  const [note, setNote] = useState('Reach the spring before your canteen runs dry.');
-  const { finish, done } = useOnce(onFinish);
-
-  const step = (dr: number, dc: number) => {
-    if (done.current) return;
-    const [r, c] = pos, nr = r + dr, nc = c + dc;
-    if (grid[nr]?.[nc] !== 'sand') return;
-    let s = sips - 1;
-    const m = moves + 1;
-    if (pits.has(`${nr},${nc}`)) {
-      s -= 2;
-      setNote('A sand pit! You scramble back out, thirstier.');
-    } else {
-      setPos([nr, nc]);
-      if (nr === 3 && nc === GW - 1) return finish(true, Math.max(0, s - 4));
-      setNote(m % 4 === 0 ? 'A sandstorm shifts the dunes — the pits have moved!' : 'Keep going…');
-    }
-    if (m % 4 === 0) setPits(placePits([nr, nc]));
-    setMoves(m);
-    setSips(s);
-    if (s <= 0) finish(false);
-  };
-  const dir: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-  useKeys((k) => dir[k] && step(...dir[k]));
-
-  return (
-    <div className="mg mg--desert">
-      <div className="mg__stats"><span>🫗 canteen {Math.max(0, sips)}</span><span className="small">{note}</span><span>storm in {4 - (moves % 4)}</span></div>
-      <div className="grid-board" style={{ gridTemplateColumns: `repeat(${GW}, 1fr)` }}>
-        {grid.flatMap((row, r) => row.map((cell, c) => {
-          const here = pos[0] === r && pos[1] === c;
-          const adj = Math.abs(pos[0] - r) + Math.abs(pos[1] - c) === 1;
-          const pit = pits.has(`${r},${c}`);
-          return (
-            <button key={`${r}-${c}`} className={`cell cell--sand ${cell === 'rock' ? 'cell--rock' : ''} ${pit ? 'cell--pit' : ''} ${adj ? 'is-adj' : ''}`} onClick={() => adj && step(r - pos[0], c - pos[1])} aria-label={pit ? 'sand pit' : cell}>
-              {here ? <img className="cell__me" src={`/ibas/${me}.png`} alt="you" /> : r === 3 && c === GW - 1 ? '💧' : cell === 'rock' ? '🪨' : ''}
-            </button>
-          );
-        }))}
-      </div>
-      <Pad onDir={(k) => dir[k] && step(...dir[k])} />
     </div>
   );
 }

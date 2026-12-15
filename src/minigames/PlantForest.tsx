@@ -1,112 +1,88 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameProps } from './Shell';
-import { Iba } from '../components/Iba';
-import type { IbaId } from '../game/types';
+import { BackdropFade } from './kit';
+import { CARD_FACES, OCEANIA_ART, cardSrc } from './oceaniaArt';
 
-type Cell = 'grass' | 'rock' | 'soil' | 'sapling' | 'tree';
-const COLS = 7;
-const ROWS = 4;
-const PLOTS = 8;
-const PER_PARTNER = 4;
+/** Memory: find the pairs among 16 face-down cards. Six wrong pairs in a row and the seedlings wilt. */
+const MAX_WRONG_STREAK = 6;
+const FLIP_BACK_MS = 900;
+/** After the last pair, the forest finishes growing in before the result shows. */
+const WIN_FADE_MS = 3000;
+/** At the start every card is shown face up for a moment, then they all flip over. */
+const PEEK_MS = 1000;
 
-/** Relaxed: no timer, no hearts. Plant saplings on marked soil, water them, watch the forest grow. */
-export function PlantForest({ onFinish, partners }: GameProps) {
-  const plots = PLOTS + PER_PARTNER * partners.length;
-  const rows = ROWS + partners.length;
-  const initial = useMemo<Cell[]>(() => {
-    const cells: Cell[] = Array.from({ length: COLS * rows }, () => (Math.random() < 0.18 ? 'rock' : 'grass'));
-    const free = cells.map((c, i) => (c === 'grass' ? i : -1)).filter((i) => i >= 0).sort(() => Math.random() - 0.5);
-    free.slice(0, plots).forEach((i) => (cells[i] = 'soil'));
-    return cells;
-  }, [plots, rows]);
-  // Who grew each tree, for contribution-based rewards.
-  const [grower, setGrower] = useState<Record<number, string>>({});
-  const [cells, setCells] = useState(initial);
-  const [hint, setHint] = useState('Click a marked soil patch to plant.');
-  const [finished, setFinished] = useState(false);
+type Card = { id: number; face: string };
+/** A readable name for a card face, for screen readers ("kiwi-bird" → "kiwi bird"). */
+const faceName = (f: string) => f.replace(/^card-/, '').replace(/[-_]/g, ' ');
 
-  const grown = cells.filter((c) => c === 'tree').length;
-  const treesBy = (who: string) => cells.filter((c, i) => c === 'tree' && grower[i] === who).length;
-  const mine = treesBy('me');
-  const doneRef = useRef(false);
-  const finishRef = useRef(onFinish);
-  finishRef.current = onFinish;
-
-  const complete = (next: Cell[], who: Record<number, string>) => {
-    if (doneRef.current || next.filter((x) => x === 'tree').length < plots) return;
-    doneRef.current = true;
-    setFinished(true);
-    const share = Object.values(who).filter((g) => g === 'me').length / plots;
-    setTimeout(() => finishRef.current(true, 0, share), 900);
-  };
-
-  // Simulated partners tend a patch every few seconds: plant soil first, then water saplings.
-  const state = useRef({ cells, grower });
-  state.current = { cells, grower };
+export function PlantForest({ onFinish }: GameProps) {
+  const cards = useMemo<Card[]>(() => {
+    const deck = [...CARD_FACES, ...CARD_FACES].map((face, i) => ({ id: i, face }));
+    for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+    return deck;
+  }, []);
+  const [open, setOpen] = useState<number[]>([]);
+  const [matched, setMatched] = useState<string[]>([]);
+  const [streak, setStreak] = useState(0);
+  const [misses, setMisses] = useState(0);
+  const [won, setWon] = useState(false);
+  const [peek, setPeek] = useState(true);
+  const lock = useRef(true);
   useEffect(() => {
-    const timers = partners.map((id) =>
-      setInterval(() => {
-        if (doneRef.current) return;
-        const { cells: cs, grower: gr } = state.current;
-        const sap = cs.findIndex((c, i) => c === 'sapling' && gr[i] === id);
-        const target = sap >= 0 ? sap : cs.findIndex((c) => c === 'soil');
-        if (target < 0) return;
-        const next = cs.map((x, j) => (j === target ? (x === 'soil' ? 'sapling' : 'tree') : x)) as Cell[];
-        const who = { ...gr, [target]: id };
-        state.current = { cells: next, grower: who };
-        setCells(next);
-        setGrower(who);
-        complete(next, who);
-      }, 2800 + Math.random() * 1200),
-    );
-    return () => timers.forEach(clearInterval);
-  }, [partners]); // eslint-disable-line react-hooks/exhaustive-deps
+    const t = setTimeout(() => { setPeek(false); lock.current = false; }, PEEK_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const done = useRef(false);
 
-  const click = (i: number) => {
-    if (finished) return;
-    const c = cells[i];
-    if (c === 'soil') {
-      const next = cells.map((x, j) => (j === i ? 'sapling' : x)) as Cell[];
-      setCells(next);
-      setGrower({ ...grower, [i]: 'me' });
-      setHint('Planted! Click the sapling to water it.');
-    } else if (c === 'sapling' && grower[i] !== 'me' && grower[i]) {
-      setHint(`That's ${grower[i]}'s sapling — they'll water it.`);
-    } else if (c === 'sapling') {
-      const next = cells.map((x, j) => (j === i ? 'tree' : x)) as Cell[];
-      const who = { ...grower, [i]: 'me' };
-      setCells(next);
-      setGrower(who);
-      setHint('It grew! 🌳');
-      complete(next, who);
-    } else if (c === 'rock') setHint('Too rocky to plant here.');
-    else if (c === 'grass') setHint('Look for the marked soil patches.');
+  const flip = (c: Card) => {
+    if (done.current || lock.current || open.includes(c.id) || matched.includes(c.face)) return;
+    const next = [...open, c.id];
+    setOpen(next);
+    if (next.length < 2) return;
+    const [a, b] = next.map((id) => cards.find((x) => x.id === id)!);
+    lock.current = true;
+    if (a.face === b.face) {
+      // A pair stays face up.
+      const m = [...matched, a.face];
+      setTimeout(() => {
+        setMatched(m); setOpen([]); setStreak(0); lock.current = false;
+        if (m.length === CARD_FACES.length) {
+          done.current = true; setWon(true);
+          setTimeout(() => onFinish(true, Math.max(0, 10 - misses * 2)), WIN_FADE_MS);
+        }
+      }, 350);
+    } else {
+      // Wrong: let them look, then both flip back over.
+      const s = streak + 1;
+      setTimeout(() => {
+        setOpen([]); setStreak(s); setMisses((x) => x + 1); lock.current = false;
+        if (s >= MAX_WRONG_STREAK) { done.current = true; setTimeout(() => onFinish(false), 500); }
+      }, FLIP_BACK_MS);
+    }
   };
 
+  const grown = matched.length / CARD_FACES.length;
   return (
-    <div className="mg mg--forest">
+    <div className="mg mg--oceania">
+      {/* The cleared land greens a little with every pair, then fully once you win. */}
+      <BackdropFade src={`${OCEANIA_ART}/forest.jpg`} amount={won ? 1 : grown * 0.6} />
       <div className="mg__stats">
-        <span>🌳 {grown}/{plots}{partners.length > 0 && ` · you ${mine}`}</span>
-        <span className="muted">{hint}</span>
+        <span>🌱 {matched.length}/{CARD_FACES.length} pairs</span>
+        <span className="small" aria-live="polite">{peek ? 'Memorise the cards…' : 'Flip two cards. A match stays up; a miss flips back.'}</span>
+        <span className={streak >= MAX_WRONG_STREAK - 2 ? 'is-warn' : ''}>wrong in a row {streak}/{MAX_WRONG_STREAK}</span>
       </div>
-      {partners.length > 0 && (
-        <div className="partners">
-          {partners.map((id) => (
-            <span key={id} className="partner">
-              <Iba id={id as IbaId} size={36} mood="walk" /> {treesBy(id)} 🌳
-            </span>
-          ))}
-        </div>
-      )}
-      <div className="plots" style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)` }}>
-        {cells.map((c, i) => (
-          <button key={i} className={`plot plot--${c}`} onClick={() => click(i)} aria-label={c}>
-            {c === 'rock' && '🪨'}
-            {c === 'soil' && <span className="plot__mark">✚</span>}
-            {c === 'sapling' && '🌱'}
-            {c === 'tree' && <span className="grow">🌳</span>}
-          </button>
-        ))}
+      <div className="memory">
+        {cards.map((c, i) => {
+          const up = peek || open.includes(c.id) || matched.includes(c.face);
+          return (
+            <button key={c.id} className={`mcard ${up ? 'is-up' : ''} ${matched.includes(c.face) ? 'is-matched' : ''}`} onClick={() => flip(c)} aria-label={`Card ${i + 1}: ${matched.includes(c.face) ? `${faceName(c.face)}, matched` : up ? faceName(c.face) : 'face down'}`} disabled={matched.includes(c.face)}>
+              <span className="mcard__inner">
+                <img className="mcard__back" src={`${OCEANIA_ART}/card-back.webp`} alt="" draggable={false} />
+                <img className="mcard__face" src={cardSrc(c.face)} alt="" draggable={false} />
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
