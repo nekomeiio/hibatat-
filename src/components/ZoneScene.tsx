@@ -4,6 +4,7 @@ import { ZONES } from '../data/content';
 import { WILDLIFE, regionById, type Terrain, type Weather } from '../data/world';
 import { Iba } from './Iba';
 import { Boulder, Fern, Pebbles, Tree } from './lowpoly';
+import { useGame } from '../game/store';
 
 const mix = (a: string, b: string, t: number) => {
   const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
@@ -199,8 +200,24 @@ interface SceneProps {
   wildlife: string[];
 }
 
+/** Regions with a painted backdrop: it replaces the drawn landscape; the Ibas, weather and wildlife stay on top. */
+/**
+ * `focus` is which part of the painting stays in view when the banner trims it (CSS background-position).
+ * `restored` is the healed version: once the region is saved, the scene cross-fades to it (framed by `restoredFocus`, if its shape differs).
+ */
+const SCENE_ART: Partial<Record<ZoneId, { src: string; focus?: string; restored?: string; restoredFocus?: string }>> = {
+  americas: { src: '/games/americas/scene.webp', restored: '/games/americas/scene-restored.webp' },
+  asia: { src: '/games/asia/scene.webp', restored: '/games/asia/scene-restored.webp', restoredFocus: 'center 60%' },
+  // Keep the cracked ice shelf in the foreground: trim from the sky, not the ground.
+  antarctica: { src: '/games/antarctica/scene.webp', focus: 'center bottom', restored: '/games/antarctica/scene-restored.webp' },
+  africa: { src: '/games/africa/scene.webp', focus: 'center 70%', restored: '/games/africa/scene-restored.webp' },
+  oceania: { src: '/games/oceania/scene.webp', focus: 'center 65%', restored: '/games/oceania/scene-restored.webp', restoredFocus: 'center 55%' },
+  europe: { src: '/games/europe/scene.webp', focus: 'center 60%', restored: '/games/europe/scene-restored.webp', restoredFocus: 'center 68%' },
+};
+
 /** Illustrated, layered view of the region you're standing in. Everything is keyed to restoration. */
 export function ZoneScene({ zone, region, health, players, weather, incident = false, wildlife }: SceneProps) {
+  const meId = useGame().state.me;
   const pal = ZONES[zone].palette;
   const r = regionById(region);
   const [g0, g1] = GROUND[r.terrain];
@@ -208,8 +225,18 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
   const litter = Math.round((1 - health) * 7);
   const dark = weather === 'storm' ? 0.35 : weather === 'rain' || weather === 'fog' ? 0.15 : 0;
   const ground = mix(g0, g1, health);
+  const art = SCENE_ART[zone];
   return (
     <div className={`scene paint scene--${weather}`}>
+      {art ? (
+        // Covers the banner whatever the painting's shape, trimmed once, keeping its focus in view.
+        <>
+          <div className="scene__art" style={{ backgroundImage: `url(${art.src})`, backgroundPosition: art.focus ?? 'center' }} aria-hidden />
+          {art.restored && (
+            <div className={`scene__art scene__art--restored ${health >= 1 ? 'is-on' : ''}`} style={{ backgroundImage: `url(${art.restored})`, backgroundPosition: art.restoredFocus ?? art.focus ?? 'center' }} aria-hidden />
+          )}
+        </>
+      ) : (
       <svg viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice" className="scene__svg" aria-hidden>
         <defs>
           <linearGradient id={`sky-${region}`} x1="0" x2="0" y1="0" y2="1">
@@ -247,6 +274,7 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
           <Pebbles x={200} y={190} n={7} spread={70} seed={region.length} />
         </g>
       </svg>
+      )}
       {weather !== 'clear' && <div className={`weather weather--${weather}`} aria-hidden />}
       <div className="scene__actors">
         {wildlife.map((id, i) => {
@@ -256,7 +284,8 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
         {players.map((pl, i) => (
           <div key={pl.id} className="scene__iba" style={{ left: `${10 + i * 12}%` }}>
             <Iba id={pl.iba} size={86} mood={pl.downedAt ? 'downed' : health >= 1 ? 'celebrate' : health < 0.2 ? 'worried' : 'idle'} flip={i % 2 === 1} />
-            <span className={`nameplate ${pl.isBot ? '' : 'nameplate--you'}`}>{pl.isBot ? `${pl.id[0].toUpperCase()}${pl.id.slice(1)} 🤖` : 'You'}</span>
+            {/* You, a friend playing online (just their name), or a simulated Iba (🤖). */}
+            <span className={`nameplate ${pl.id === meId ? 'nameplate--you' : ''}`}>{pl.id === meId ? 'You' : `${pl.id[0].toUpperCase()}${pl.id.slice(1)}${pl.isBot ? ' 🤖' : ''}`}</span>
             {pl.restingUntil && <span className="zzz">z z z</span>}
           </div>
         ))}

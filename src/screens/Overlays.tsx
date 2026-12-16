@@ -9,31 +9,55 @@ export const allDownedSince = (s: GameState) =>
   s.players.length && s.players.every((p) => p.downedAt) ? Math.max(...s.players.map((p) => p.downedAt!)) : null;
 
 const SPARKS = 8;
+/** The spark drifts to a new spot this often — but never while your pointer is on it. */
+const DRIFT_MS = 2200;
+const randomSpot = () => ({ x: 14 + Math.random() * 72, y: 18 + Math.random() * 64 });
 
-/** Recovery challenge: catch drifting sparks of light. Untimed so it can't make things worse. */
+/**
+ * Recovery challenge: catch drifting sparks of light. Untimed so it can't make things worse.
+ * A dark sky makes the glowing spark easy to spot, it holds still under your pointer, and a row of
+ * lights shows how many you've caught.
+ */
 function Recovery({ onDone }: { onDone: () => void }) {
-  const [left, setLeft] = useState(SPARKS);
-  const [spot, setSpot] = useState({ x: 50, y: 50 });
+  const [caught, setCaught] = useState(0);
+  const [spot, setSpot] = useState(randomSpot);
+  const [held, setHeld] = useState(false);
+  const [pops, setPops] = useState<{ id: number; x: number; y: number }[]>([]);
   useEffect(() => {
-    const id = setInterval(() => setSpot({ x: 10 + Math.random() * 80, y: 10 + Math.random() * 80 }), 1100);
+    if (held) return;
+    const id = setInterval(() => setSpot(randomSpot()), DRIFT_MS);
     return () => clearInterval(id);
-  }, []);
+  }, [held]);
+  const catchIt = () => {
+    const n = caught + 1;
+    setPops((p) => [...p.slice(-3), { id: Date.now(), x: spot.x, y: spot.y }]);
+    setCaught(n);
+    setHeld(false);
+    if (n >= SPARKS) { setTimeout(onDone, 450); return; }
+    setSpot(randomSpot());
+  };
   return (
     <div className="recovery">
-      <p>Catch {left} more sparks of light ✨</p>
+      <p className="recovery__goal">
+        {caught >= SPARKS ? 'All the light is back! ✨' : <>Tap the glowing spark — <b>{SPARKS - caught} to go</b></>}
+      </p>
+      <div className="recovery__lights" role="progressbar" aria-valuemin={0} aria-valuemax={SPARKS} aria-valuenow={caught} aria-label={`${caught} of ${SPARKS} sparks caught`}>
+        {Array.from({ length: SPARKS }, (_, i) => <i key={i} className={i < caught ? 'is-lit' : ''} />)}
+      </div>
       <div className="recovery__field">
-        <button
-          className="spark"
-          style={{ left: `${spot.x}%`, top: `${spot.y}%` }}
-          onClick={() => {
-            setSpot({ x: 10 + Math.random() * 80, y: 10 + Math.random() * 80 });
-            if (left <= 1) onDone();
-            else setLeft(left - 1);
-          }}
-          aria-label="spark"
-        >
-          ✨
-        </button>
+        {pops.map((p) => <span key={p.id} className="recovery__pop" style={{ left: `${p.x}%`, top: `${p.y}%` }}>+1</span>)}
+        {caught < SPARKS && (
+          <button
+            className="spark"
+            style={{ left: `${spot.x}%`, top: `${spot.y}%` }}
+            onPointerEnter={() => setHeld(true)}
+            onPointerLeave={() => setHeld(false)}
+            onClick={catchIt}
+            aria-label={`Spark of light — catch it (${SPARKS - caught} to go)`}
+          >
+            <span aria-hidden>✨</span>
+          </button>
+        )}
       </div>
     </div>
   );

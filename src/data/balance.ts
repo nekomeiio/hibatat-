@@ -70,8 +70,7 @@ export const WILDLIFE_REWARD = 8;
 
 // ---- Movement ----
 export const MAX_ENERGY = 100;
-/** Passive regeneration per second, and while resting. */
-export const ENERGY_REGEN = 0.4;
+/** Energy only comes back by making camp: this much per second while resting. It never refills on its own. */
 export const REST_REGEN = 12;
 export const BASE_CAPACITY = 12;
 /** At full load, movement costs this much extra. */

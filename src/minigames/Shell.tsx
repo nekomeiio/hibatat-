@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { mePlayer, sosHelper, useGame } from '../game/store';
 import { ACTIVITIES } from '../data/content';
 import { COOP_FULL_SHARE } from '../data/balance';
@@ -43,7 +43,7 @@ const BRIEF: Record<string, { synopsis: string; bonus?: string }> = {
   'plant-forest': { synopsis: 'The ridge was logged bare. Match the seedlings in pairs to plant it back, until it is a forest again.', bonus: '+10, minus 2 for every wrong pair' },
   'build-nest': { synopsis: 'A bird is building a nest high in the canopy, but people have left junk everywhere. Help it pick only natural materials.', bonus: '+10, minus 3 for every piece of junk you catch' },
   'save-chicks': { synopsis: 'The ice under the penguin colony is melting. Keep the curious chicks close to mum until the danger passes.', bonus: '+10 if no chick falls in' },
-  'melting-platforms': { synopsis: 'The ice shelf is breaking up. Cross the melting floes and reach the one with the token before it is too late.', bonus: '+10, minus 4 for every fall' },
+  'melting-platforms': { synopsis: 'The ice shelf is breaking up. Cross the melting floes to the far shore and reach the ❄ token before it is too late.', bonus: '+10, minus 4 for every fall' },
   'ice-stacking': { synopsis: 'The research station needs a wall against the wind. Stack the ice blocks into a tower that holds.', bonus: '+3 for every perfect drop, up to +10' },
   'chemical-matching': { synopsis: 'Old drums of chemicals are leaking into the ruins. Seal each one in the container that keeps it safe.', bonus: '+10, minus 3 for every mistake' },
 };
@@ -72,7 +72,7 @@ const GAMES: Record<string, { component: ComponentType<GameProps>; howTo: string
   'water-carrier': { component: WaterCarrier, howTo: ['Carry the water pot home across uneven ground.', 'Lean against the wobble with ← → (or hold the lean buttons).', 'Tilt too far and water spills. Deliver at least 30%.'] },
   'build-nest': { component: BuildNest, howTo: ['Twigs, leaves, moss, feathers and straw fall from the canopy. Move the nest with your pointer or ← →.', 'Catch natural materials — light ones drift and sway, heavy ones drop fast. Anything that touches the nest goes in: +2 points each.', 'Rubbish bounces off and takes away 2 points. Missing a piece costs nothing. Reach 24 points to finish.'] },
   'save-chicks': { component: SaveChicks, howTo: ['The ice under the colony is melting.', 'Tap chicks that wander toward the edge to bring them back to the middle.', 'Lose two and the colony is in danger. Hold out for 30 seconds.'] },
-  'melting-platforms': { component: MeltingPlatforms, howTo: ['Cross the floes to the far shore and land on the one with the ❄ token — that is the only way to win.', 'Each floe melts soon after you step on it; thin cracked ones melt faster.', 'Fall in and you start again on new floes. Three falls, or landing anywhere but the token, and you lose.'] },
+  'melting-platforms': { component: MeltingPlatforms, howTo: ['Cross the floes to the far shore, then walk along the shore to the ❄ token to win.', 'Each floe melts soon after you step on it; thin cracked ones melt faster. The shores never melt.', 'Fall in and you start again on new floes. Three falls and you lose.'] },
   'ice-stacking': { component: IceStacking, howTo: ['An ice block slides back and forth above the stack.', 'Tap (or Space) to drop it. Overhangs break off.', 'Stack ten blocks.'] },
   'chemical-matching': {
     component: ChemicalMatching,
@@ -94,6 +94,14 @@ export function ActivityHost() {
   const run = useRef({ round: 0, reported: false });
   /** How long a game may take to report after you leave before it counts as given up. */
   const LATE_RESULT_MS = 3500;
+
+  // The keyboard belongs to the game while it's running: a text box left focused (the chat, a barter
+  // dropdown) would otherwise swallow the arrow keys, since typing never steers a game.
+  const releaseTyping = () => {
+    const el = document.activeElement as HTMLElement | null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) el.blur();
+  };
+  useEffect(() => { if (phase === 'play') releaseTyping(); }, [phase, round]);
 
   const finish = (success: boolean, bonus = 0, share?: number) => {
     const r = run.current;
@@ -166,7 +174,7 @@ export function ActivityHost() {
         )}
 
         {phase === 'play' && (
-          <div className="stage">
+          <div className="stage" onPointerDownCapture={releaseTyping}>
             <Game key={round} onFinish={finish} partners={partners} me={me.iba} />
             <TreasureChest key={`chest${round}`} running={phase === 'play'} onOpen={(m) => dispatch({ type: 'openChest', player: me.id, material: m })} />
           </div>

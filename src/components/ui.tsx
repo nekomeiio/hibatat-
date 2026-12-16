@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { earthProgress, mePlayer, pct, useGame } from '../game/store';
+import { earthProgress, mePlayer, pct, useGame, stuckOnContinent } from '../game/store';
 import { saveGame } from '../game/save';
 import { MAX_ENERGY, SESSION_TARGET_MS } from '../data/balance';
 import { MATERIALS, MATERIAL_IDS, ZONE_IDS } from '../data/content';
@@ -15,7 +15,9 @@ export const fmt = (ms: number) => {
 };
 
 /** Deep-space backdrop with soft distant planets and drifting motes. */
-export function Space({ variant = 'night' }: { variant?: 'night' | 'dawn' }) {
+export function Space({ variant = 'night' }: { variant?: 'night' | 'dawn' | 'earth' }) {
+  // The painted starfield with Earth at its heart (Iba select and lobby).
+  if (variant === 'earth') return <div className="space space--earth" aria-hidden />;
   return (
     <div className={`space space--${variant}`} aria-hidden>
       <span className="space__planet space__planet--a" />
@@ -119,7 +121,7 @@ export function Hud() {
           <Hearts n={me.hearts} />
         </div>
         <div className="hud__vitals">
-          <label title="Energy: spent travelling and climbing; recovers slowly, or quickly by making camp">
+          <label title="Energy: spent travelling and climbing. It only comes back when you make camp.">
             <span>⚡</span><ProgressBar value={me.energy / MAX_ENERGY} tone="gold" /><em>{Math.floor(me.energy)}</em>
           </label>
         </div>
@@ -137,14 +139,15 @@ export function Hud() {
         <span className="clock" title={`Target session length is about ${Math.round(SESSION_TARGET_MS / 60_000)} minutes`}>{fmt(Math.min(elapsed, SESSION_TARGET_MS))}<small> / {fmt(SESSION_TARGET_MS)}</small></span>
         {import.meta.env.DEV && <DevTools />}
         <button className="icon-btn" onClick={() => dispatch({ type: 'nav', screen: 'guide' })} title="Field guide" aria-label="Field guide">📖</button>
-        <button
+        {/* No globe while you're finishing a continent: it comes back once the continent is saved. */}
+        {!stuckOnContinent(state) && <button
           className="icon-btn" title="Planet view" aria-label="Planet view"
           onClick={() => {
             // Already on the planet screen (e.g. looking at one island)? Fly back out to the whole globe.
             if (state.screen === 'map') window.dispatchEvent(new Event(PLANET_VIEW_EVENT));
             else dispatch({ type: 'nav', screen: 'map' });
           }}
-        >🌍</button>
+        >🌍</button>}
       </div>
     </header>
   );
@@ -225,7 +228,8 @@ export function EarthHealth({ compact = false }: { compact?: boolean }) {
 
 export function LogFeed({ n = 5 }: { n?: number }) {
   const { state } = useGame();
-  const recent = state.log.slice(-n).reverse();
+  // In an online game, other players' "You…" lines are theirs: show only news for everyone and your own.
+  const recent = state.log.filter((l) => !l.who || l.who === state.me).slice(-n).reverse();
   return (
     <ul className="logfeed" aria-live="polite">
       {recent.map((l) => (

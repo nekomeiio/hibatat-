@@ -39,6 +39,8 @@ export function StationPanel() {
         {state.shop.offer.map((m) => {
           const p = price(state, m);
           const stock = Math.floor(state.world.stock[m]);
+          // What the shelf shows: nothing during a shortage, and never more than a full shelf.
+          const shown = scarce === m ? 0 : Math.min(STOCK_TARGET, stock);
           const blocked = scarce === m || stock < 1;
           const heavy = MATERIAL_WEIGHT[m] > room;
           const short = me.points < p;
@@ -48,10 +50,10 @@ export function StationPanel() {
               <span className="row-card__main">
                 <b>{MATERIALS[m].name}</b>
                 <small>
-                  You have {me.inventory[m]} · stock {stock}/{STOCK_TARGET}{p > MATERIAL_PRICE[m] ? ' · scarce' : ''}
+                  You have {me.inventory[m]} · stock {shown}/{STOCK_TARGET}{p > MATERIAL_PRICE[m] ? ' · scarce' : ''}
                   {!blocked && short ? ` · need ${p - me.points} more coins` : ''}
                 </small>
-                <ProgressBar value={state.world.stock[m] / STOCK_TARGET} tone={stock < 2 ? 'ember' : 'leaf'} />
+                <ProgressBar value={shown / STOCK_TARGET} tone={shown < 2 ? 'ember' : 'leaf'} />
               </span>
               <button
                 className="btn btn--teal btn--sm"

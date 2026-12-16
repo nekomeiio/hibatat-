@@ -5,7 +5,7 @@ import { ACTIVITIES, MATERIALS, ZONES, ZONE_IDS } from '../data/content';
 import { CLIMATE, WILDLIFE } from '../data/world';
 import { INCIDENT_SPREAD_MS } from '../data/balance';
 import { localSeason, routeConditions, routeInfo, travelCost } from '../game/world';
-import { capName } from '../game/helpers';
+import { capName, ibaLabel } from '../game/helpers';
 import { ZoneScene } from '../components/ZoneScene';
 import { StationPanel, TaskList, clock } from '../components/Station';
 import { TickBadge } from '../components/ui';
@@ -111,11 +111,14 @@ function WorldPanel() {
     <Slab title="World" className="zoneview__left">
       {locked && (
         <div className="lock-note">
-          <p>🔒 <b>{ZONES[locked].name}</b> must be finished before you can travel. Still to do:</p>
+          <p className="lock-note__head"><b>{ZONES[locked].name}</b> must be finished before you can travel.</p>
+          <p className="lock-note__sub">Still to do</p>
           <ul>
-            {openInZone(state, locked).length > 0 && <li>🎮 Win {openInZone(state, locked).length} more game{openInZone(state, locked).length > 1 ? 's' : ''}</li>}
+            {openInZone(state, locked).length > 0 && (
+              <li><span>Win mini-games</span><em>{openInZone(state, locked).length} left</em></li>
+            )}
             {tasksLeft(state, locked).map((t) => (
-              <li key={t.id}>{MATERIALS[t.material].icon} {t.label}: give {t.required - t.contributed} more {MATERIALS[t.material].name.toLowerCase()}</li>
+              <li key={t.id}><span>{t.label}</span><em>{t.required - t.contributed} {MATERIALS[t.material].name.toLowerCase()}</em></li>
             ))}
           </ul>
         </div>
@@ -218,7 +221,7 @@ function SosPicker({ onClose }: { onClose: () => void }) {
               {state.players.filter((p) => p.id !== me.id).map((p) => (
                 <li key={p.id} className="ibas__row">
                   <Iba id={p.iba} size={34} mood={p.downedAt ? 'downed' : 'idle'} />
-                  <span><b>{capName(p.id)} 🤖</b><small>{ZONES[p.zone].name}{p.downedAt ? ' · crying' : ''}</small></span>
+                  <span><b>{ibaLabel(state, p.id)}</b><small>{ZONES[p.zone].name}{p.downedAt ? ' · crying' : ''}</small></span>
                   <Hearts n={p.hearts} />
                   <button className="btn btn--sm btn--gold" disabled={!!p.downedAt} onClick={() => { dispatch({ type: 'sendSos', from: me.id, to: p.id }); onClose(); }}>Send SOS</button>
                 </li>
@@ -265,7 +268,7 @@ export function ZoneView() {
             </div>
             <div className="zone-title__actions">
               <button className="btn btn--gold btn--sm btn--icon" onClick={() => setPanel(true)}><i aria-hidden>📋</i> Objectives &amp; Shop</button>
-              <button className="btn btn--sm btn--icon btn--sos" onClick={() => setSosOpen(true)} disabled={!!state.helping}><i aria-hidden>🆘</i> SOS</button>
+              <button className="btn btn--sm btn--icon btn--sos" onClick={() => setSosOpen(true)} disabled={!!state.helping}><i aria-hidden>🛟</i> SOS</button>
               <button className="btn btn--teal btn--sm btn--icon" disabled={!!me.restingUntil || me.energy >= 99 || !!me.downedAt} onClick={() => dispatch({ type: 'rest', player: me.id })}>
                 <i aria-hidden>{me.restingUntil ? '🔥' : '⛺'}</i> {me.restingUntil ? 'Resting…' : 'Make camp'}
               </button>

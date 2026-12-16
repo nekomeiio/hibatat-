@@ -106,7 +106,7 @@ export function FieldGuide() {
             <>
               <p>
                 Ibas are small. Every step costs ⚡ energy, depending on the ground, the season and how heavy your pack is. Energy
-                returns slowly on its own, or quickly if you make camp. Nothing here is meant to punish — just to make routes worth
+                never comes back on its own: make camp to rest and refill it. Nothing here is meant to punish — just to make routes worth
                 choosing.
               </p>
               <table className="season-table">

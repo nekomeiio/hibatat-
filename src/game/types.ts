@@ -80,6 +80,8 @@ export interface LogEntry {
   at: number;
   text: string;
   tone: 'info' | 'good' | 'warn';
+  /** In an online game: the Iba this line is about ("You…"). Untagged lines are news for everyone. */
+  who?: string;
 }
 
 export interface ChatMessage {
@@ -189,5 +191,5 @@ export interface GameState {
   /** Answering an SOS: away from your chosen continent, whose task clock is paused since `since`. */
   helping: { sos: number; zone: ZoneId; since: number } | null;
   world: WorldState;
-  settings: { sound: boolean; reducedMotion: boolean };
+  settings: { sound: boolean; reducedMotion: boolean; music?: boolean; clicks?: boolean };
 }

@@ -230,9 +230,9 @@ export function MeltingPlatforms({ onFinish, me }: GameProps) {
     setReached((m) => Math.max(m, nc));
     if (nc === FW - 1) {
       if (nr === tokenRow) { setReached(FW); return finish(true, Math.max(0, 10 - falls * 4)); }
-      // Any other spot on the far shore: the token's out of reach and the crossing has failed.
-      setNote('Wrong landing — the token was on another floe!');
-      return finish(false);
+      // The far shore is solid ground: walk along it to the token.
+      setNote(`Safe on the shore! Walk ${nr < tokenRow ? 'down' : 'up'} to the ❄ token.`);
+      return;
     }
     if (nc !== 0 && f.melt === null) {
       const g = floesRef.current.map((row, rr) => row.map((x, cc) => (rr === nr && cc === nc ? { ...x, melt: x.thin ? 0.9 : 1.8 } : x)));
@@ -246,7 +246,7 @@ export function MeltingPlatforms({ onFinish, me }: GameProps) {
   return (
     <div className="mg mg--ice mg--antarctica">
       <BackdropFade src="/games/antarctica/ice-day.jpg" amount={reached / FW} />
-      <div className="mg__stats"><span className={falls >= MAX_FALLS - 1 ? 'is-warn' : ''}>🧊 falls {falls}/{MAX_FALLS}</span><span className="small">{note ?? 'Reach the floe with the token before the ice melts. Any other landing — or 3 falls — and you lose.'}</span></div>
+      <div className="mg__stats"><span className={falls >= MAX_FALLS - 1 ? 'is-warn' : ''}>🧊 falls {falls}/{MAX_FALLS}</span><span className="small">{note ?? 'Cross the melting floes to the far shore, then reach the ❄ token. 3 falls and you lose.'}</span></div>
       <div className="grid-board grid-board--ice" style={{ gridTemplateColumns: `repeat(${FW}, 1fr)` }}>
         {floes.flatMap((row, r) => row.map((f, c) => {
           const here = pos[0] === r && pos[1] === c;

@@ -7,7 +7,7 @@ import { Iba } from './Iba';
 /** How long the Double or Nothing outcome stays up. */
 const RESULT_MS = 3500;
 
-/** Pop-ups that need an answer: Double or Nothing, and SOS calls (these reach you even mid-game). */
+/** Pop-ups that need an answer: Double or Nothing, and SOS calls. Never shown during a mini-game. */
 export function Prompts() {
   const { state, dispatch } = useGame();
   const me = mePlayer(state);
@@ -15,9 +15,11 @@ export function Prompts() {
   const g = state.gamble;
   const sos = state.sos.find((x) => x.to === me.id && x.status === 'open');
 
+  // Nothing pops up over a mini-game; it waits until the round is over.
+  if (state.screen === 'activity') return null;
+
   if (sos) {
     const from = state.players.find((p) => p.id === sos.from)!;
-    const mid = state.screen === 'activity';
     return (
       <div className="modal prompt">
         <div className="modal__body prompt__card prompt__card--sos" role="alertdialog" aria-label="SOS">
@@ -25,7 +27,7 @@ export function Prompts() {
           <h3>🆘 {capName(from.id)} needs you!</h3>
           <p>{capName(from.id)} is {from.downedAt ? 'crying' : 'struggling with their games'} in <b>{ZONES[sos.zone].name}</b> and asked you to come and help.</p>
           <ul className="prompt__facts">
-            <li>You can leave {mid ? 'this mini-game' : 'your continent'} now — <b>no heart lost</b>.</li>
+            <li>You can leave your continent now — <b>no heart lost</b>.</li>
             {state.lockedZone && state.lockedZone !== sos.zone && <li>Your {ZONES[state.lockedZone].name} task clock pauses while you help.</li>}
             <li>Every game you win there helps {capName(from.id)} too.</li>
           </ul>
@@ -38,7 +40,7 @@ export function Prompts() {
     );
   }
 
-  if (g.offerAt !== null && state.screen !== 'activity') {
+  if (g.offerAt !== null) {
     const left = Math.max(0, Math.ceil((GAMBLE_ANSWER_MS - (state.now - g.offerAt)) / 1000));
     return (
       <div className="modal prompt">
@@ -60,7 +62,7 @@ export function Prompts() {
     );
   }
 
-  if (g.result && state.now - g.result.at < RESULT_MS && state.screen !== 'activity') {
+  if (g.result && state.now - g.result.at < RESULT_MS) {
     const r = g.result;
     return (
       <div className="modal prompt">

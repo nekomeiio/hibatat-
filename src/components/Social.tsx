@@ -3,7 +3,7 @@ import { acceptedBy, canReach, mePlayer, useGame } from '../game/store';
 import type { GameState, MaterialId } from '../game/types';
 import { ACTIVITIES, EMOJI_REACTIONS, MATERIALS, MATERIAL_IDS, PRESET_MESSAGES, ZONES } from '../data/content';
 import { COOP_MAX, MATERIAL_PRICE } from '../data/balance';
-import { capName } from '../game/helpers';
+import { capName, ibaLabel } from '../game/helpers';
 import { Iba } from './Iba';
 import { Hearts } from './ui';
 
@@ -45,7 +45,7 @@ function Chat() {
             <div key={c.id} className={`chat__msg ${c.from === me.id ? 'is-mine' : ''} chat__msg--${c.kind}`}>
               <Iba id={p!.iba} size={22} />
               <span>
-                <b>{c.from === me.id ? 'You' : `${capName(c.from)} 🤖`}</b>
+                <b>{c.from === me.id ? 'You' : ibaLabel(state, c.from)}</b>
                 <span className={c.kind === 'emoji' ? 'chat__emoji' : ''}>{c.text}</span>
                 {c.barter && <BarterFoot id={c.id} />}
               </span>
@@ -135,7 +135,7 @@ export function RequestCard({ id }: { id: number }) {
   return (
     <div className="req__card">
       <div className="row row--between">
-        <strong>{capName(r.from)} 🤖 · {act.name}</strong>
+        <strong>{ibaLabel(state, r.from)} · {act.name}</strong>
         <span className="tag">{ZONES[r.zone].name}{r.zone !== me.zone ? ' · 1 route away' : ''}</span>
       </div>
       <p className="small">
@@ -158,7 +158,7 @@ export function TradeCard({ id }: { id: number }) {
   const can = (!t.want || me.inventory[t.want.material] >= t.want.qty) && me.points >= (t.points ?? 0);
   return (
     <div className="req__card">
-      <strong>{capName(t.from)} 🤖 offers a trade</strong>
+      <strong>{ibaLabel(state, t.from)} offers a trade</strong>
       <p className="small">
         You get {MATERIALS[t.give.material].icon} {MATERIALS[t.give.material].name} ×{t.give.qty}
         {t.want ? <> · you give {MATERIALS[t.want.material].icon} {MATERIALS[t.want.material].name} ×{t.want.qty}</> : t.points ? <> · you pay {t.points} points</> : ' as a gift'}
@@ -244,7 +244,7 @@ function Ibas({ onTrade }: { onTrade: (id: string) => void }) {
           <li key={p.id} className="ibas__row">
             <Iba id={p.iba} size={34} mood={p.downedAt ? 'downed' : 'idle'} />
             <span>
-              <b>{p.id === me.id ? 'You' : `${capName(p.id)} 🤖`}</b>
+              <b>{p.id === me.id ? 'You' : ibaLabel(state, p.id)}</b>
               <small>{ZONES[p.zone].name} · {dist}</small>
             </span>
             <Hearts n={p.hearts} />
@@ -273,7 +273,7 @@ export function SocialDock() {
   useEffect(() => {
     if (open && tab === 'chat') setSeen(state.chat[state.chat.length - 1]?.id ?? 0);
   }, [open, tab, state.chat]);
-  const reqCount = incomingRequests(state).length + state.requests.filter((r) => r.status === 'open' && acceptedBy(r).length && state.players.find((p) => p.id === r.from)?.isBot === false).length;
+  const reqCount = incomingRequests(state).length + state.requests.filter((r) => r.status === 'open' && acceptedBy(r).length && r.from === state.me).length;
   const tradeCount = incomingTrades(state).length;
   const tabs: [Tab, string, number][] = [['chat', '💬 Chat', unread], ['requests', '🤝 Requests', reqCount], ['trade', '🔁 Trade', tradeCount], ['ibas', '👽 Ibas', 0]];
   const total = unread + reqCount + tradeCount;

@@ -20,11 +20,18 @@ const neededBy = (s: GameState, bot: Player): MaterialId[] => [
   ),
 ];
 
+/** Is a real player busy (in a mini-game, or already helping someone)? In an online game the host knows each player's screen. */
+export type BusyCheck = (id: string) => boolean;
+
 /** One local simulated Iba's turn. Returns at most one action. */
-function botTurn(s: GameState, bot: Player): Action | null {
-  const me0 = s.players.find((p) => !p.isBot)!;
+function botTurn(s: GameState, bot: Player, busy: BusyCheck): Action | null {
+  // The real players: the host and anyone who joined by invite link. Each turn the bot deals with one of them.
+  const humans = s.players.filter((p) => !p.isBot);
+  if (!humans.length) return null;
+  const me0 = pick(humans);
   const calling = s.sos.some((x) => x.from === bot.id && (x.status === 'open' || x.status === 'accepted'));
-  const meBusy = s.sos.some((x) => x.to === me0.id && x.status === 'open') || !!s.helping;
+  // Don't call you while you're in a mini-game, or already helping someone.
+  const meBusy = s.sos.some((x) => x.to === me0.id && x.status === 'open') || busy(me0.id);
   if (bot.downedAt) {
     // Crying: call you for help.
     if (!calling && !meBusy && bot.zone !== me0.zone && Math.random() < 0.25) return { type: 'sendSos', from: bot.id, to: me0.id };
@@ -33,7 +40,7 @@ function botTurn(s: GameState, bot: Player): Action | null {
   }
 
   // Answering your SOS: lend a hand on your continent.
-  const helpingYou = s.sos.find((x) => x.to === bot.id && x.from === me0.id && x.status === 'accepted' && x.helpLeft > 0 && bot.zone === x.zone);
+  const helpingYou = s.sos.find((x) => x.to === bot.id && humans.some((h) => h.id === x.from) && x.status === 'accepted' && x.helpLeft > 0 && bot.zone === x.zone);
   if (helpingYou && Math.random() < 0.6) return { type: 'sosHelp', id: helpingYou.id };
   // Now and then an Iba struggling with its games calls you.
   if (!calling && !meBusy && bot.zone !== me0.zone && s.screen !== 'end' && Math.random() < 0.004) return { type: 'sendSos', from: bot.id, to: me0.id };
@@ -52,8 +59,10 @@ function botTurn(s: GameState, bot: Player): Action | null {
     const affordable = neededBy(s, bot).filter((m) => m !== scarce && s.world.stock[m] >= 1 && bot.points >= price(s, m));
     if (affordable.length) return { type: 'buy', player: bot.id, material: pick(affordable) };
 
+    // Running low: make camp, since energy never refills on its own.
+    if (bot.energy < 40 && !bot.restingUntil && Math.random() < 0.35) return { type: 'rest', player: bot.id };
     // Drift towards zones that still need help — unless it's here answering your SOS.
-    if (Math.random() < 0.05 && sosHelper(s) !== bot.id) {
+    if (Math.random() < 0.05 && !helpingYou && sosHelper(s) !== bot.id) {
       const options = neighbours(s.routes, bot.zone).filter((z) => travelCost(s, bot, z) <= bot.energy);
       if (!options.length) return null;
       const needier = options.filter((z) => zoneProgress(s.zones[z]) < 1);
@@ -61,7 +70,7 @@ function botTurn(s: GameState, bot: Player): Action | null {
     }
   }
 
-  const me = s.players.find((p) => !p.isBot)!;
+  const me = me0;
 
   // Occasionally ask nearby Ibas to join a co-op activity.
   const coopHere = ACTIVITIES.filter((a) => a.zone === bot.zone && a.coop && a.implemented);
@@ -107,12 +116,18 @@ const EVENT_LINES: Record<string, string[]> = {
   incident: ['Did you see that warning?', 'Another problem popped up…'],
 };
 
-/** Drives the clock and the local simulated players. */
-export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
+/**
+ * Drives the clock and the local simulated players. In an online game this runs on the host only:
+ * `online` keeps the world going while the host is on a menu, and `busy` says whether a friend is mid-game.
+ */
+export function useSimulation(state: GameState, dispatch: (a: Action) => void, opts: { online?: boolean; busy?: BusyCheck } = {}) {
   const ref = useRef(state);
   ref.current = state;
   const handled = useRef(new Set<string>());
-  const running = state.startedAt !== null && state.screen !== 'end' && state.screen !== 'menu';
+  const busyRef = useRef<BusyCheck>(() => false);
+  // Without a seat map, "busy" means the host's own screen.
+  busyRef.current = opts.busy ?? ((id) => id === ref.current.me && (ref.current.screen === 'activity' || !!ref.current.helping));
+  const running = state.startedAt !== null && !state.endReason && (opts.online || state.screen !== 'menu');
 
   useEffect(() => {
     if (!running) return;
@@ -123,7 +138,7 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
         setTimeout(() => {
           const latest = ref.current;
           const b = latest.players.find((p) => p.id === bot.id);
-          const act = b && botTurn(latest, b);
+          const act = b && botTurn(latest, b, busyRef.current);
           if (act) dispatch(act);
         }, (BOT_TICK_MS / Math.max(1, actors.length)) * i);
       });
@@ -143,11 +158,12 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
       setTimeout(fn, delay);
     };
     const s = state;
-    const me = s.players.find((p) => !p.isBot);
-    if (!me) return;
+    const humans = s.players.filter((p) => !p.isBot);
+    const isHuman = (id: string | null) => humans.some((h) => h.id === id);
+    if (!humans.length) return;
     const bots = s.players.filter((p) => p.isBot);
 
-    for (const r of s.requests.filter((x) => x.status === 'open' && x.from === me.id)) {
+    for (const r of s.requests.filter((x) => x.status === 'open' && isHuman(x.from))) {
       for (const b of bots.filter((x) => canReach(s, x.zone, r.zone))) {
         once(`req-${r.id}-${b.id}`, later(1500, 5000), () => {
           const cur = ref.current;
@@ -159,7 +175,7 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
       }
     }
 
-    for (const t of s.trades.filter((x) => x.status === 'open' && x.to !== me.id)) {
+    for (const t of s.trades.filter((x) => x.status === 'open' && !isHuman(x.to))) {
       once(`trade-${t.id}`, later(2000, 4500), () => {
         const cur = ref.current;
         const bot = cur.players.find((p) => p.id === t.to)!;
@@ -174,7 +190,7 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
     }
 
     // Your SOS calls: the Iba you chose answers after a moment.
-    for (const c of s.sos.filter((x) => x.from === me.id && x.status === 'open')) {
+    for (const c of s.sos.filter((x) => isHuman(x.from) && !isHuman(x.to) && x.status === 'open')) {
       once(`sos-${c.id}`, later(2000, 5000), () => {
         const cur = ref.current;
         const bot = cur.players.find((p) => p.id === c.to)!;
@@ -185,7 +201,7 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
     }
 
     // Your barter asks: an Iba who has it (or can get it from their own shop) sends you an offer.
-    for (const c of s.chat.filter((x) => x.from === me.id && x.barter?.open)) {
+    for (const c of s.chat.filter((x) => isHuman(x.from) && x.barter?.open)) {
       once(`barter-${c.id}`, later(2000, 4500), () => {
         const cur = ref.current;
         const b = c.barter!;
@@ -202,16 +218,16 @@ export function useSimulation(state: GameState, dispatch: (a: Action) => void) {
           return;
         }
         if (buyer) dispatch({ type: 'buy', player: buyer.id, material: b.need });
-        dispatch({ type: 'offerTrade', from: bot.id, to: me.id, give: { material: b.need, qty: 1 }, want: b.give ? { material: b.give, qty: 1 } : null, points: b.give ? undefined : b.points });
+        dispatch({ type: 'offerTrade', from: bot.id, to: c.from!, give: { material: b.need, qty: 1 }, want: b.give ? { material: b.give, qty: 1 } : null, points: b.give ? undefined : b.points });
         dispatch({ type: 'chat', from: bot.id, kind: 'text', text: buyer ? `My shop has ${MATERIALS[b.need].icon} — sent you an offer 🤝` : `I've got ${MATERIALS[b.need].icon}! Sent you an offer 🤝` });
       });
     }
 
-    const lastMine = [...s.chat].reverse().find((c) => c.from === me.id);
+    const lastMine = [...s.chat].reverse().find((c) => isHuman(c.from));
     if (lastMine) {
       once(`chat-${lastMine.id}`, later(1500, 3500), () => {
         const cur = ref.current;
-        const myZone = cur.players.find((p) => p.id === me.id)!.zone;
+        const myZone = cur.players.find((p) => p.id === lastMine.from)!.zone;
         if (lastMine.kind === 'help' || lastMine.kind === 'barter') return; // answered above
         if (lastMine.text === 'Need help here!') {
           const helper = cur.players.find((p) => p.isBot && !p.downedAt && neighbours(cur.routes, p.zone).includes(myZone));

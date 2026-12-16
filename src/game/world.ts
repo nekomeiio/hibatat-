@@ -141,7 +141,7 @@ function stepSeason(s: GameState): GameState {
 
 function stepWildlife(s: GameState): GameState {
   let next = s;
-  const me = s.players.find((p) => !p.isBot);
+  const me = s.players.find((p) => p.id === s.me);
   const wildlife = { ...s.world.wildlife };
   for (const w of WILDLIFE) {
     const cur = wildlife[w.id];

@@ -45,6 +45,8 @@ export const neighbours = (routes: GameState['routes'], zone: ZoneId): ZoneId[] 
   routes.flatMap(([a, b]) => (a === zone ? [b] : b === zone ? [a] : []));
 
 export const capName = (id: string) => id[0].toUpperCase() + id.slice(1);
+/** A name for display: simulated Ibas are marked 🤖; friends playing online are just their name. */
+export const ibaLabel = (s: GameState, id: string) => `${capName(id)}${s.players.find((p) => p.id === id)?.isBot ? ' 🤖' : ''}`;
 
 /** After loading a save, keep new ids above every id already in it. */
 export const bumpSeq = (n: number) => { seq = Math.max(seq, n); };

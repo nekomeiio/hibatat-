@@ -9,7 +9,9 @@ import { banner, between, capName, log, neighbours, nextId, shuffle, system, upd
 import { direct, initialDirector, resolveIncident, spawnIncident, startEvent } from './events';
 import { capacity, carried, initialWorld, landingRegion, price, regionCost, stepWorld, travelCost } from './world';
 import { MATERIAL_WEIGHT, regionById } from '../data/world';
-import { ENERGY_REGEN, MAX_ENERGY, REST_REGEN, SEASON_MS } from '../data/balance';
+import { MAX_ENERGY, REST_REGEN, SEASON_MS } from '../data/balance';
+import { musicPref } from './music';
+import { clickPref } from './sfx';
 
 export { neighbours, shuffle, zoneProgress };
 
@@ -54,7 +56,7 @@ export const initialState = (): GameState => ({
   sos: [],
   helping: null,
   world: initialWorld(Date.now()),
-  settings: { sound: true, reducedMotion: false },
+  settings: { sound: true, reducedMotion: false, music: musicPref(), clicks: clickPref() },
 });
 
 type Qty = { material: MaterialId; qty: number };
@@ -64,7 +66,7 @@ export type Action =
   | { type: 'nav'; screen: GameState['screen'] }
   | { type: 'pick'; iba: IbaId }
   | { type: 'lobbySize'; size: number }
-  | { type: 'start'; others: IbaId[] }
+  | { type: 'start'; others: IbaId[]; humans?: IbaId[] }
   | { type: 'travel'; player: string; zone: ZoneId }
   | { type: 'openActivity'; id: string; coop?: CoopSession }
   | { type: 'closeActivity' }
@@ -114,7 +116,8 @@ export const allZonesFull = (s: GameState) => ZONE_IDS.every((z) => s.zones[z].r
 
 export const ibaName = (iba: IbaId) => IBAS.find((i) => i.id === iba)!.name;
 
-export const mePlayer = (s: GameState) => s.players.find((p) => !p.isBot);
+/** You: the Iba whose screen this is (in an online game, each player's own). */
+export const mePlayer = (s: GameState) => s.players.find((p) => p.id === s.me);
 
 export const shortage = (s: GameState): MaterialId | null =>
   s.events.active?.kind === 'resourceShift' ? s.events.active.material : null;
@@ -164,6 +167,9 @@ export const sosHelper = (s: GameState): string | null => {
   if (!c || !bot || bot.downedAt || bot.zone !== me.zone || c.zone !== me.zone || s.now - c.at > SOS_STAY_MS || zoneSaved(s, c.zone)) return null;
   return bot.id;
 };
+
+/** You're on a continent you chose (or helping on one) that isn't finished: the globe stays closed. */
+export const stuckOnContinent = (s: GameState) => !!s.lockedZone && !zoneSaved(s, s.lockedZone);
 
 /** Whether you may travel to a zone: free until you choose a continent, then only once it's saved. */
 export const lockedOut = (s: GameState, zone: ZoneId) => !!s.lockedZone && s.lockedZone !== zone && s.helping?.zone !== zone;
@@ -288,6 +294,8 @@ export function reducer(s: GameState, a: Action): GameState {
   switch (a.type) {
     case 'nav': {
       const me = mePlayer(s);
+      // On a continent you've chosen, there's no going back to the globe until its games and tasks are done.
+      if (a.screen === 'map' && stuckOnContinent(s)) return { ...s, screen: 'zone' };
       // Entering a continent's games is choosing it.
       return a.screen === 'zone' && me ? lockIn({ ...s, screen: a.screen }, me.zone) : { ...s, screen: a.screen };
     }
@@ -304,18 +312,22 @@ export function reducer(s: GameState, a: Action): GameState {
       const ev = a.state.events.active as { kind: string } | null;
       const events = { ...a.state.events, queue: ['resourceShift' as const], active: ev && ev.kind !== 'resourceShift' ? null : a.state.events.active };
       const routes = ev && ev.kind !== 'resourceShift' ? START_ROUTES : a.state.routes;
+      // Friends from an online game aren't here any more: simulated Ibas take over their places.
+      const players = a.state.players.map((p) => (p.id === a.state.me ? p : { ...p, isBot: true }));
       // A saved game also brings back any region completion it hadn't recorded yet.
-      return armTasks({ ...a.state, events, routes, settings: s.settings, now: Date.now() });
+      return armTasks({ ...a.state, players, events, routes, settings: s.settings, now: Date.now() });
     }
 
     case 'start': {
       if (!s.me) return s;
-      const others = a.others.filter((i) => i !== s.me).slice(0, s.lobbySize - 1);
+      // Friends who joined by invite link come first; simulated Ibas fill the remaining pods.
+      const humans = (a.humans ?? []).filter((i) => i !== s.me);
+      const others = [...humans, ...a.others.filter((i) => i !== s.me && !humans.includes(i))].slice(0, Math.max(s.lobbySize, humans.length + 1) - 1);
       const zones = shuffle(ZONE_IDS);
       const players: Player[] = [s.me, ...others].map((iba, i) => ({
         id: iba,
         iba,
-        isBot: iba !== s.me,
+        isBot: iba !== s.me && !humans.includes(iba),
         zone: zones[i],
         hearts: STARTING_HEARTS,
         points: STARTING_POINTS,
@@ -615,7 +627,8 @@ export function reducer(s: GameState, a: Action): GameState {
       // A simulated helper does one useful thing on your continent: revive you, or give to the current task.
       const c = s.sos.find((x) => x.id === a.id);
       const bot = c && s.players.find((x) => x.id === c.to);
-      const me = mePlayer(s);
+      // Whoever called for help (in an online game, not necessarily the host).
+      const me = c && s.players.find((x) => x.id === c.from);
       if (!c || c.status !== 'accepted' || !bot || !me || bot.zone !== c.zone || c.helpLeft < 1) return s;
       let next: GameState = { ...s, sos: s.sos.map((x) => (x.id === c.id ? { ...x, helpLeft: x.helpLeft - 1, status: x.helpLeft - 1 < 1 ? 'done' : x.status } : x)) };
       if (me.downedAt) {
@@ -670,31 +683,58 @@ export function reducer(s: GameState, a: Action): GameState {
       if (s.screen === 'end' || !s.startedAt) return s;
       return log({ ...s, endReason: a.reason, screen: 'end', activeActivity: null, coop: null }, a.reason === 'time' ? "Time's up — the 20-minute session is over." : 'Every Iba was downed.', 'warn');
 
-    case 'tick': {
-      // The session lasts SESSION_TARGET_MS: when the clock reaches it, the game ends with the final scene.
-      if (s.startedAt && s.screen !== 'end' && a.now - s.startedAt >= SESSION_TARGET_MS) return reducer({ ...s, now: a.now }, { type: 'endGame', reason: 'time' });
-      const dt = Math.max(0, Math.min(5, (a.now - s.now) / 1000));
-      const players = s.players.map((p) => {
-        const resting = p.restingUntil !== null;
-        const energy = Math.min(MAX_ENERGY, p.energy + dt * (resting ? REST_REGEN : ENERGY_REGEN));
-        return { ...p, energy, restingUntil: resting && energy < MAX_ENERGY ? p.restingUntil : null };
-      });
-      const shop = a.now >= s.shop.nextAt ? rollShop(a.now) : s.shop;
-      let next = armTasks(expireTasks(direct(stepWorld({ ...s, now: a.now, players, shop }))));
-      // Double or Nothing turns up at random, never in the middle of a mini-game; unanswered, it passes.
-      const me = mePlayer(next);
-      const g = next.gamble;
-      if (g.offerAt === null && a.now >= g.nextAt && me && me.points > 0 && !me.downedAt && (next.screen === 'zone' || next.screen === 'map')) {
-        next = { ...next, gamble: { ...g, offerAt: a.now, result: null } };
-      } else if (g.offerAt !== null && a.now - g.offerAt > GAMBLE_ANSWER_MS) {
-        next = log({ ...next, gamble: { offerAt: null, nextAt: a.now + between(GAMBLE_GAP_MS), result: null } }, 'Double or Nothing expired — you kept your points.', 'info');
-      }
-      if (next.sos.some((x) => x.status === 'open' && a.now - x.at > SOS_TTL_MS)) {
-        next = { ...next, sos: next.sos.map((x) => (x.status === 'open' && a.now - x.at > SOS_TTL_MS ? { ...x, status: 'expired' } : x)) };
-      }
-      return next;
+    case 'tick':
+      return personalTick(globalTick(s, a.now), s.now, a.now);
+  }
+}
+
+/**
+ * The shared part of a clock tick: the session clock, energy, the shop, the living world, events and SOS expiry.
+ * In an online game this runs once, on the host.
+ */
+export function globalTick(s: GameState, now: number): GameState {
+  // The session lasts SESSION_TARGET_MS: when the clock reaches it, the game ends with the final scene.
+  if (s.startedAt && s.screen !== 'end' && now - s.startedAt >= SESSION_TARGET_MS) return reducer({ ...s, now }, { type: 'endGame', reason: 'time' });
+  const dt = Math.max(0, Math.min(5, (now - s.now) / 1000));
+  const players = s.players.map((p) => {
+    const resting = p.restingUntil !== null;
+    // Energy only refills while making camp.
+    const energy = resting ? Math.min(MAX_ENERGY, p.energy + dt * REST_REGEN) : p.energy;
+    return { ...p, energy, restingUntil: resting && energy < MAX_ENERGY ? p.restingUntil : null };
+  });
+  const shop = now >= s.shop.nextAt ? rollShop(now) : s.shop;
+  let next = direct(stepWorld({ ...s, now, players, shop }));
+  if (next.sos.some((x) => x.status === 'open' && now - x.at > SOS_TTL_MS)) {
+    next = { ...next, sos: next.sos.map((x) => (x.status === 'open' && now - x.at > SOS_TTL_MS ? { ...x, status: 'expired' } : x)) };
+  }
+  return next;
+}
+
+/**
+ * One player's part of a clock tick: their task clock, and Double or Nothing offers.
+ * In an online game the host runs this for each player's own view.
+ */
+export function personalTick(s: GameState, prevNow: number, now: number): GameState {
+  if (s.endReason) return s;
+  let next = armTasks(expireTasks(s));
+  // Double or Nothing turns up at random, never in the middle of a mini-game; unanswered, it passes.
+  // Pop-ups wait while you play: a pending offer or SOS keeps its full answer time for when you're done.
+  if (next.screen === 'activity') {
+    const step = now - prevNow;
+    const meId = mePlayer(next)?.id;
+    if (next.gamble.offerAt !== null) next = { ...next, gamble: { ...next.gamble, offerAt: next.gamble.offerAt + step } };
+    if (next.sos.some((x) => x.status === 'open' && x.to === meId)) {
+      next = { ...next, sos: next.sos.map((x) => (x.status === 'open' && x.to === meId ? { ...x, at: x.at + step } : x)) };
     }
   }
+  const me = mePlayer(next);
+  const g = next.gamble;
+  if (g.offerAt === null && now >= g.nextAt && me && me.points > 0 && !me.downedAt && (next.screen === 'zone' || next.screen === 'map')) {
+    next = { ...next, gamble: { ...g, offerAt: now, result: null } };
+  } else if (g.offerAt !== null && now - g.offerAt > GAMBLE_ANSWER_MS) {
+    next = log({ ...next, gamble: { offerAt: null, nextAt: now + between(GAMBLE_GAP_MS), result: null } }, 'Double or Nothing expired — you kept your points.', 'info');
+  }
+  return next;
 }
 
 export const reviveWindowLeft = (s: GameState, p: Player) =>
