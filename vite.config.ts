@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
  * On GitHub Pages the site sits under /hibatat-/, so production builds prefix those paths with the base.
  */
 function publicPaths(base: string): Plugin {
-  const re = /(['"`(])\/(games|ibas|menu|music|sfx|end|oops\.gif)(?=[/'"`?)])/g;
+  const re = /(['"`(])\/(games|ibas|menu|music|sfx|end|trees|oops\.gif)(?=[/'"`?)])/g;
   return {
     name: 'public-paths',
     apply: 'build',
