@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { Action } from './store';
-import { acceptedBy, allZonesFull, canReach, neighbours, shortage, sosHelper, zoneProgress } from './store';
+import { acceptedBy, allZonesFull, canReach, neighbours, roleProgress, shortage, sosHelper, zoneProgress } from './store';
 import type { GameState, MaterialId, Player } from './types';
 import { ACTIVITIES, MATERIAL_IDS, ZONES, ZONE_IDS } from '../data/content';
-import { BOT_PLAY_CHANCE, BOT_TICK_MS, COOP_MAX, MATERIAL_PRICE, REVIVE_WINDOW_MS } from '../data/balance';
+import { BOT_CATCHUP_CHANCE, BOT_PLAY_CHANCE, BOT_TICK_MS, COOP_MAX, MATERIAL_PRICE, REVIVE_WINDOW_MS } from '../data/balance';
 import { capacity, carried, price, travelCost } from './world';
 import { MATERIALS } from '../data/content';
 import { MATERIAL_WEIGHT } from '../data/world';
@@ -24,7 +24,7 @@ const neededBy = (s: GameState, bot: Player): MaterialId[] => [
 export type BusyCheck = (id: string) => boolean;
 
 /** One local simulated Iba's turn. Returns at most one action. */
-function botTurn(s: GameState, bot: Player, busy: BusyCheck): Action | null {
+export function botTurn(s: GameState, bot: Player, busy: BusyCheck): Action | null {
   // The real players: the host and anyone who joined by invite link. Each turn the bot deals with one of them.
   const humans = s.players.filter((p) => !p.isBot);
   if (!humans.length) return null;
@@ -103,7 +103,9 @@ function botTurn(s: GameState, bot: Player, busy: BusyCheck): Action | null {
     if (m && (spare.length || bot.points >= MATERIAL_PRICE[m])) return { type: 'barter', from: bot.id, need: m, give: spare.length ? pick(spare) : null };
   }
 
-  if (Math.random() < BOT_PLAY_CHANCE) {
+  // Every region saved but its role not yet filled: it hurries, so the team isn't left waiting.
+  const catchUp = allZonesFull(s) && roleProgress(bot) < 1;
+  if (Math.random() < (catchUp ? BOT_CATCHUP_CHANCE : BOT_PLAY_CHANCE)) {
     const act = pick(ACTIVITIES.filter((a) => a.zone === bot.zone));
     return { type: 'activityResult', player: bot.id, activity: act.id, success: Math.random() < 0.8 };
   }

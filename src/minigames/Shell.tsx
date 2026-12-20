@@ -13,6 +13,11 @@ import { WasteSorting } from './WasteSorting';
 import { RepairPump } from './RepairPump';
 import { PlantForest } from './PlantForest';
 import { ChemicalMatching } from './ChemicalMatching';
+import { ChemicalTubes } from './ChemicalTubes';
+import { GrowGarden } from './GrowGarden';
+import { SaveSoil } from './SaveSoil';
+import { SolarLight } from './SolarLight';
+import { SavePond } from './SavePond';
 import { WaterSaving, WhaleCleaning } from './americas';
 import { GarbageMonster, LandfillEscape } from './asia';
 import { WaterCarrier } from './africa';
@@ -28,6 +33,8 @@ export interface GameProps {
   /** The player's own Iba, so games can show you in the action. */
   me: IbaId;
   onFinish: (success: boolean, bonus?: number, share?: number) => void;
+  /** Leave the game, exactly like the Leave / Give up button above it (for games with their own Home button). */
+  onLeave?: () => void;
 }
 
 /** The briefing shown before each game: a short story and what earns the bonus. */
@@ -46,6 +53,11 @@ const BRIEF: Record<string, { synopsis: string; bonus?: string }> = {
   'melting-platforms': { synopsis: 'The ice shelf is breaking up. Cross the melting floes to the far shore and reach the ❄ token before it is too late.', bonus: '+10, minus 4 for every fall' },
   'ice-stacking': { synopsis: 'The research station needs a wall against the wind. Stack the ice blocks into a tower that holds.', bonus: '+3 for every perfect drop, up to +10' },
   'chemical-matching': { synopsis: 'Old drums of chemicals are leaking into the ruins. Seal each one in the container that keeps it safe.', bonus: '+10, minus 3 for every mistake' },
+  'save-soil': { synopsis: 'Drought and wind are stripping the village farmland down to dust. Soil is alive — protect it with mulch, water, roots and terraces so it can hold water and grow food again.', bonus: '+10 if no tile turns to desert' },
+  'grow-garden': { synopsis: 'The storm flattened the community garden. Plant seeds and help them grow, two by two, until a tomato plant is heavy with fruit again.', bonus: '+10 if you never undo or restart' },
+  'solar-light': { synopsis: 'The hill village is in the dark. Catch the sunlight with a chain of solar panels and bounce it all the way to the house that matches its colour.', bonus: '+10 if you light it within 45 seconds, +5 within 70' },
+  'save-pond': { synopsis: 'A crane is dangling a huge net of garbage over the village pond. Guess the hidden word before the load drops in and pollutes the water.', bonus: '+10 if you save it within 40 seconds, +5 within 60' },
+  'chemical-tubes': { synopsis: 'The chemical works spilled three chemicals into the same tubes. Separate them so each can be neutralised safely, before the leak spreads.', bonus: '+10 if you never undo or restart, +5 for 3 times or fewer' },
 };
 
 const GAMES: Record<string, { component: ComponentType<GameProps>; howTo: string[] }> = {
@@ -74,6 +86,26 @@ const GAMES: Record<string, { component: ComponentType<GameProps>; howTo: string
   'save-chicks': { component: SaveChicks, howTo: ['The ice under the colony is melting.', 'Tap chicks that wander toward the edge to bring them back to the middle.', 'Lose two and the colony is in danger. Hold out for 30 seconds.'] },
   'melting-platforms': { component: MeltingPlatforms, howTo: ['Cross the floes to the far shore, then walk along the shore to the ❄ token to win.', 'Each floe melts soon after you step on it; thin cracked ones melt faster. The shores never melt.', 'Fall in and you start again on new floes. Three falls and you lose.'] },
   'ice-stacking': { component: IceStacking, howTo: ['An ice block slides back and forth above the stack.', 'Tap (or Space) to drop it. Overhangs break off.', 'Stack ten blocks.'] },
+  'chemical-tubes': {
+    component: ChemicalTubes,
+    howTo: ['Tap a tube to lift it, then tap another tube to pour into it (or press 1–4).', 'You can only pour onto the same colour or into an empty tube, and only while there is room. Every matching layer on top pours at once.', 'Sort three levels — each more mixed — so every tube holds one colour, before time runs out. Undo and Restart are there if you get stuck.'],
+  },
+  'save-pond': {
+    component: SavePond,
+    howTo: ['Guess the hidden word one letter at a time — tap a key or type it. The hint under the word helps.', 'A right letter fills in everywhere it appears. A wrong letter lowers the crane one step.', 'Four wrong letters and the garbage drops into the pond. Finish the word before that, and before time runs out, to save it.'],
+  },
+  'solar-light': {
+    component: SolarLight,
+    howTo: ['A beam of coloured light shines from the lamp. Each solar panel reflects it from its bright front edge — light hitting a panel from behind is blocked.', 'Drag a panel to turn it, or tap its ⟳ handle to turn it 5° (hold to keep turning). Keys: 1–5 pick a panel, ← → turn it, Shift for bigger steps.', 'Bounce the light off every panel and into the house of the same colour before time runs out — skip a panel and it doesn\'t count.'],
+  },
+  'save-soil': {
+    component: SaveSoil,
+    howTo: ['Pick a tool from the toolbar (or keys 1–5), then tap a tile to use it. Each tool is limited, so choose where it helps most.', 'Mulch keeps moisture in, drip irrigation waters (using stored water), tanks catch rain, plants hold soil against wind, and terraces stop bare slopes washing away in rain.', 'Restore and protect 70% of the farmland before time runs out. Watch for wind and rain warnings — and if 5 tiles turn to desert, the farm is lost.'],
+  },
+  'grow-garden': {
+    component: GrowGarden,
+    howTo: ['Swipe (or use the arrow keys / WASD) to slide every plant on the board that way.', 'Two of the same plant that bump together grow into the next stage: seed → sprout → young plant → bud → flower → tomato plant.', 'Grow a tomato plant before time runs out. If the board fills up with no matches left, the garden wilts. You have 3 undos.'],
+  },
   'chemical-matching': {
     component: ChemicalMatching,
     howTo: ['Pick a chemical on the left, then the container that keeps it safe on the right.', 'Each correct match clears the polluted ruins a little more.', 'Four mistakes and the spill spreads — you lose.'],
@@ -116,6 +148,19 @@ export function ActivityHost() {
     });
   };
 
+  const leave = () => {
+    // Giving up mid-run costs a heart — unless the game was already won and just finishing its animation.
+    const r = run.current;
+    if (phase === 'play' && act.heartOnFail && !r.reported) {
+      setTimeout(() => {
+        if (r.reported) return;
+        r.reported = true;
+        dispatch({ type: 'activityResult', player: me.id, activity: act.id, success: false });
+      }, LATE_RESULT_MS);
+    }
+    dispatch({ type: 'closeActivity' });
+  };
+
   const Game = game.component;
   return (
     <Frame>
@@ -127,18 +172,7 @@ export function ActivityHost() {
           <span className="tag">{partners.length ? `👥 ${sosHelper(state) && partners.includes(sosHelper(state)!) ? 'With' : 'Co-op with'} ${partners.map(capName).join(', ')}` : '👤 Solo'}</span>
           <button
             className="btn btn--sm btn--ghost"
-            onClick={() => {
-              // Giving up mid-run costs a heart — unless the game was already won and just finishing its animation.
-              const r = run.current;
-              if (phase === 'play' && act.heartOnFail && !r.reported) {
-                setTimeout(() => {
-                  if (r.reported) return;
-                  r.reported = true;
-                  dispatch({ type: 'activityResult', player: me.id, activity: act.id, success: false });
-                }, LATE_RESULT_MS);
-              }
-              dispatch({ type: 'closeActivity' });
-            }}
+            onClick={leave}
           >
             {phase === 'play' && act.heartOnFail ? 'Give up (−💚)' : 'Leave'}
           </button>
@@ -175,7 +209,7 @@ export function ActivityHost() {
 
         {phase === 'play' && (
           <div className="stage" onPointerDownCapture={releaseTyping}>
-            <Game key={round} onFinish={finish} partners={partners} me={me.iba} />
+            <Game key={round} onFinish={finish} onLeave={leave} partners={partners} me={me.iba} />
             <TreasureChest key={`chest${round}`} running={phase === 'play'} onOpen={(m) => dispatch({ type: 'openChest', player: me.id, material: m })} />
           </div>
         )}

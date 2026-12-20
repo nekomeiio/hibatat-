@@ -28,6 +28,18 @@ export const GAMBLE_ANSWER_MS = 20_000;
 export const SOS_TTL_MS = 30_000;
 export const SOS_BOT_HELP = 2;
 
+// ---- Roles: individual + group progress ----
+/** Each Iba's personal goal for their role's resource. */
+export const ROLE_TARGET = 24;
+/** Collected for winning a mini-game (half, rounded up, for a small co-op share)… */
+export const ROLE_PER_WIN = 3;
+/** …and for every material put into a restoration task or incident. */
+export const ROLE_PER_UNIT = 1;
+/** How much of Earth health the six roles make up; the rest is the regions' games and tasks. */
+export const ROLE_SHARE = 0.5;
+/** Once every region is saved, simulated Ibas who haven't filled their role play this much more often. */
+export const BOT_CATCHUP_CHANCE = 0.8;
+
 export const STARTING_HEARTS = 3;
 export const STARTING_POINTS = 20;
 export const REVIVE_WINDOW_MS = 15_000;

@@ -1,9 +1,9 @@
 import { createContext, useContext } from 'react';
 import type { ChatMessage, CoopSession, GameState, TradeOffer, IbaId, Inventory, MajorEventKind, MaterialId, Player, ZoneId, ZoneState } from './types';
-import { ACTIVITIES, IBAS, MATERIAL_IDS, START_ROUTES, ZONE_IDS, ZONES, MATERIALS, taskLimitS } from '../data/content';
+import { ACTIVITIES, IBAS, IBA_ROLE, MATERIAL_IDS, ROLES, START_ROUTES, ZONE_IDS, ZONES, MATERIALS, taskLimitS } from '../data/content';
 import {
   GAMBLE_ANSWER_MS, GAMBLE_FIRST_MS, GAMBLE_GAP_MS, SOS_BOT_HELP, SOS_TTL_MS,
-  COOP_FULL_SHARE, COOP_MAX, MATERIAL_PRICE, SESSION_TARGET_MS, REVIVE_WINDOW_MS, SHOP_ROLL_MS, SHOP_SLOTS, STARTING_HEARTS, STARTING_POINTS, TASKS_PER_ZONE,
+  COOP_FULL_SHARE, COOP_MAX, MATERIAL_PRICE, ROLE_PER_UNIT, ROLE_PER_WIN, ROLE_SHARE, ROLE_TARGET, SESSION_TARGET_MS, REVIVE_WINDOW_MS, SHOP_ROLL_MS, SHOP_SLOTS, STARTING_HEARTS, STARTING_POINTS, TASKS_PER_ZONE,
 } from '../data/balance';
 import { banner, between, capName, log, neighbours, nextId, shuffle, system, updatePlayer, zoneProgress } from './helpers';
 import { direct, initialDirector, resolveIncident, spawnIncident, startEvent } from './events';
@@ -147,10 +147,27 @@ export const regionProgress = (s: GameState, zone: ZoneId) => {
   const done = games.filter((a) => s.cleared.includes(a.id)).length + tasks.reduce((n, t) => n + Math.min(1, t.contributed / t.required), 0);
   return steps ? done / steps : 1;
 };
+/** Steps (mini-games won + continent tasks completed) finished in a region: one grown tree each in its scene. */
+export const stepsDone = (s: GameState, zone: ZoneId) =>
+  ACTIVITIES.filter((a) => a.zone === zone && s.cleared.includes(a.id)).length
+  + s.zones[zone].tasks.filter((t) => t.origin === 'base' && t.contributed >= t.required).length;
 /** Whole percent for display: never shows 100 until it really is complete, never 99 once it is. */
 export const pct = (p: number) => (p >= 1 ? 100 : Math.min(99, Math.floor(p * 100)));
-/** Earth health: the average of the six regions. */
-export const earthProgress = (s: GameState) => ZONE_IDS.reduce((n, z) => n + regionProgress(s, z), 0) / ZONE_IDS.length;
+/** The resource an Iba collects, and how far they are towards their personal goal (0–1). */
+export const roleOf = (p: Player) => ROLES[IBA_ROLE[p.iba]];
+export const roleProgress = (p: Player) => Math.min(1, (p.collected ?? 0) / ROLE_TARGET);
+/** Group progress from the roles: every Iba's share counts equally. */
+export const teamProgress = (s: GameState) => (s.players.length ? s.players.reduce((n, p) => n + roleProgress(p), 0) / s.players.length : 0);
+export const rolesFull = (s: GameState) => s.players.every((p) => roleProgress(p) >= 1);
+/**
+ * Earth health, the one shared meter: half the six regions' games and tasks, half what every Iba has
+ * collected for their role. 100% means the habitat is fully restored.
+ */
+export const earthProgress = (s: GameState) => {
+  if (s.endReason === 'restored') return 1;
+  const regions = ZONE_IDS.reduce((n, z) => n + regionProgress(s, z), 0) / ZONE_IDS.length;
+  return regions * (1 - ROLE_SHARE) + teamProgress(s) * ROLE_SHARE;
+};
 /** Steps (games + tasks) still to do in a region. */
 export const stepsLeft = (s: GameState, zone: ZoneId) => (zoneSaved(s, zone) ? 0 : openInZone(s, zone).length + tasksLeft(s, zone).length);
 /** How long an Iba who answered your SOS sticks around to play alongside you. */
@@ -196,9 +213,28 @@ const settleRegions = (s: GameState): GameState => {
     next = banner(next, { kind: 'season', title: `${ZONES[z].name} saved!`, body: `All its mini-games and tasks are done. +${REGION_REWARD} points and +1 💚. You're free to travel to the next continent.` });
     next = log(next, `${ZONES[z].name} saved: 100%. +${REGION_REWARD} points, +1 💚.`, 'good');
   }
-  // Earth 100% restored: straight to the celebration.
-  if (allZonesFull(next) && !next.homeBuilt) next = log({ ...next, homeBuilt: true, endReason: 'restored', screen: 'end', activeActivity: null, coop: null }, 'Every region is saved — Earth is 100% restored!', 'good');
-  return next;
+  if (allZonesFull(next) && !allZonesFull(s) && !rolesFull(next)) {
+    const left = next.players.filter((p) => roleProgress(p) < 1).map((p) => `${capName(p.id)} ${roleOf(p).icon}`).join(', ');
+    next = log(next, `Every region is saved! Earth reaches 100% once every Iba has filled their role — still collecting: ${left}.`, 'good');
+  }
+  return checkRestored(next);
+};
+/** Earth 100% restored — every region saved and every Iba's role filled: straight to the celebration. */
+const checkRestored = (s: GameState): GameState =>
+  allZonesFull(s) && rolesFull(s) && !s.homeBuilt
+    ? log({ ...s, homeBuilt: true, endReason: 'restored', screen: 'end', activeActivity: null, coop: null }, 'Every region is saved and every Iba has done their part — Earth is 100% restored!', 'good')
+    : s;
+/** An Iba collects some of their role's resource; it adds straight to the shared Earth health. */
+const collect = (s: GameState, id: string, n: number): GameState => {
+  const p = s.players.find((x) => x.id === id);
+  if (!p || n <= 0) return s;
+  const before = p.collected ?? 0;
+  let next = updatePlayer(s, id, (x) => ({ ...x, collected: before + n }));
+  if (before < ROLE_TARGET && before + n >= ROLE_TARGET) {
+    const r = roleOf(p);
+    next = log(next, p.id === s.me ? `You've collected all your ${r.icon} ${r.name}! Your part of the restoration is done.` : `${capName(p.id)} has collected all their ${r.icon} ${r.name}.`, 'good');
+  }
+  return checkRestored(next);
 };
 const checkFull = (s: GameState, _zone?: ZoneId): GameState => settleRegions(s);
 
@@ -268,6 +304,7 @@ function rewardFor(s: GameState, player: string, activity: string, bonus: number
   // A flawless timed run grants a heart; relaxed and goal activities only give points.
   const heart = act.timing === 'timed' && bonus >= 10 ? 1 : 0;
   let next = updatePlayer(s, player, (x) => ({ ...x, points: x.points + pts, hearts: x.hearts + heart }));
+  next = collect(next, player, full ? ROLE_PER_WIN : Math.ceil(ROLE_PER_WIN / 2));
   // Resource Shift's extra challenge: one emergency unit of the scarce material per player.
   const ev = next.events.active;
   if (ev?.kind === 'resourceShift' && !ev.claimed.includes(player)) {
@@ -336,6 +373,7 @@ export function reducer(s: GameState, a: Action): GameState {
         region: landingRegion(zones[i]),
         energy: MAX_ENERGY,
         restingUntil: null,
+        collected: 0,
       }));
       const now = Date.now();
       const next: GameState = {
@@ -344,7 +382,9 @@ export function reducer(s: GameState, a: Action): GameState {
         startedAt: now, now, screen: 'map', ...initialDirector(now), world: initialWorld(now), shop: rollShop(now),
         gamble: { offerAt: null, nextAt: now + GAMBLE_FIRST_MS, result: null },
       };
-      return log(next, `The Ibas land on Earth! You start in ${ZONES[players[0].zone].name}.`, 'good');
+      const role = roleOf(players[0]);
+      return log(log(next, `The Ibas land on Earth! You start in ${ZONES[players[0].zone].name}.`, 'good'),
+        `Your role: ${role.icon} ${role.name}. Collect ${role.does.replace(/^Collects /, '')} — win mini-games and add materials. Your progress matters: together, you restore the ecosystem.`, 'good');
     }
 
     case 'travel': {
@@ -441,6 +481,7 @@ export function reducer(s: GameState, a: Action): GameState {
         zones: { ...next.zones, [a.zone]: { ...z, tasks: z.tasks.map((x) => (x.id === t.id ? { ...x, contributed: x.contributed + 1 } : x)) } },
       };
       next = log(next, `${ibaName(p.iba)} added ${MATERIALS[t.material].icon} to “${t.label}” in ${ZONES[a.zone].name}.`);
+      next = collect(next, a.player, ROLE_PER_UNIT);
       return armTasks(resolveIncident(checkFull(next, a.zone), a.zone));
     }
 

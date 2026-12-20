@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { activeTask, sosHelper, lockedOut, mePlayer, neighbours, openInZone, pct, regionProgress, stepsLeft, tasksLeft, useGame, zoneSaved } from '../game/store';
+import { activeTask, sosHelper, lockedOut, mePlayer, neighbours, openInZone, pct, regionProgress, stepsDone, stepsLeft, tasksLeft, useGame, zoneSaved } from '../game/store';
 import type { ActivityDef, Timing, ZoneId } from '../game/types';
 import { ACTIVITIES, MATERIALS, ZONES, ZONE_IDS } from '../data/content';
 import { CLIMATE, WILDLIFE } from '../data/world';
@@ -20,7 +20,7 @@ const ACT_ICON: Record<string, string> = {
   'water-carrier': '🏺', 'repair-pump': '🔧',
   'plant-forest': '🌱', 'build-nest': '🪺',
   'save-chicks': '🐧', 'melting-platforms': '❄️', 'ice-stacking': '🧱',
-  'chemical-matching': '🧪',
+  'chemical-matching': '🧪', 'chemical-tubes': '⚗️', 'grow-garden': '🍅', 'save-soil': '🌾', 'solar-light': '☀️', 'save-pond': '🪝',
 };
 
 function ActivityCard({ a }: { a: ActivityDef }) {
@@ -302,7 +302,7 @@ export function ZoneView() {
             />
           )}
 
-          <ZoneScene zone={me.zone} region={me.region} health={health} players={inRegion} weather={ls.weather} incident={!!incident} wildlife={wildHere} />
+          <ZoneScene zone={me.zone} region={me.region} health={health} players={inRegion} weather={ls.weather} incident={!!incident} wildlife={wildHere} grown={stepsDone(state, me.zone)} />
 
           <div className="hand">
             {acts.map((a) => <ActivityCard key={a.id} a={a} />)}

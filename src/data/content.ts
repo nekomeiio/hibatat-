@@ -1,4 +1,4 @@
-import type { ActivityDef, IbaId, MaterialId, RestorationTask, ZoneId } from '../game/types';
+import type { ActivityDef, IbaId, MaterialId, RestorationTask, ZoneId, RoleId } from '../game/types';
 import { MATERIAL_PRICE, TASK_TIME_BASE_S, TASK_TIME_PER_POINT_S } from './balance';
 
 export interface IbaDef {
@@ -19,6 +19,20 @@ export const IBAS: IbaDef[] = [
   { id: 'miba', name: 'Miba', personality: 'Scrappy explorer with a scar from every zone', hair: '#5a93d6', accent: '#7bd389' },
   { id: 'viba', name: 'Viba', personality: 'Sleepy, serene and surprisingly wise', hair: '#8fb3d9', accent: '#b6e3c6' },
 ];
+
+/** The six roles: every Iba collects one resource, and all of it fills the same Earth health meter. */
+export const ROLES: Record<RoleId, { name: string; icon: string; does: string }> = {
+  water: { name: 'Water', icon: '💧', does: 'Collects water to hydrate the habitat' },
+  soil: { name: 'Soil', icon: '🟫', does: 'Collects fertile soil to rebuild the land' },
+  seeds: { name: 'Seeds', icon: '🌱', does: 'Collects seeds to regrow vegetation' },
+  sunlight: { name: 'Sunlight', icon: '☀️', does: 'Collects sunlight energy to support plant growth' },
+  nutrients: { name: 'Nutrients', icon: '🍂', does: 'Collects organic nutrients to improve soil health' },
+  wildlife: { name: 'Wildlife', icon: '🦋', does: 'Collects biodiversity tokens to encourage wildlife' },
+};
+/** Which Iba plays which role (each one suits its personality). */
+export const IBA_ROLE: Record<IbaId, RoleId> = {
+  hiba: 'water', siba: 'wildlife', shuba: 'sunlight', giba: 'seeds', miba: 'soil', viba: 'nutrients',
+};
 
 export const MATERIALS: Record<MaterialId, { name: string; icon: string; use: string }> = {
   seeds: { name: 'Seeds', icon: '🌱', use: 'Restore vegetation and forests' },
@@ -145,11 +159,11 @@ export const START_ROUTES: [ZoneId, ZoneId][] = [
 
 const ACTIVITY_REGION: Record<string, string> = {
   'fish-or-plastic': 'am-reef', 'water-saving': 'am-delta', 'whale-cleaning': 'am-deep',
-  'waste-sorting': 'as-landfill', 'landfill-escape': 'as-landfill', 'garbage-monster': 'as-city',
-  'repair-pump': 'af-village', 'water-carrier': 'af-village',
-  'plant-forest': 'oc-clearcut', 'build-nest': 'oc-canopy',
+  'waste-sorting': 'as-landfill', 'landfill-escape': 'as-landfill', 'garbage-monster': 'as-city', 'save-pond': 'as-river',
+  'repair-pump': 'af-village', 'water-carrier': 'af-village', 'save-soil': 'af-oasis',
+  'plant-forest': 'oc-clearcut', 'build-nest': 'oc-canopy', 'grow-garden': 'oc-clearcut',
   'melting-platforms': 'an-shelf', 'ice-stacking': 'an-station', 'save-chicks': 'an-colony',
-  'chemical-matching': 'eu-river',
+  'chemical-matching': 'eu-river', 'chemical-tubes': 'eu-works', 'solar-light': 'eu-hills',
 };
 
 const A = (
@@ -172,18 +186,23 @@ export const ACTIVITIES: ActivityDef[] = [
   A('asia', 'waste-sorting', 'Waste Sorting', 'Flick rubbish into the right recycling bin.', 'timed', { implemented: true, reward: 30, coop: true }),
   A('asia', 'landfill-escape', 'Landfill Escape', 'Dodge falling rubbish across the landfill.', 'goal'),
   A('asia', 'garbage-monster', 'Garbage Monster', 'Outrun a garbage monster through a collapsing city.', 'timed'),
+  A('asia', 'save-pond', 'Save the Pond', 'Guess the hidden word before the crane drops its garbage into the pond.', 'timed', { implemented: true, reward: 30 }),
 
   A('africa', 'repair-pump', 'Repair the Pump', 'Tap in rhythm to bring the old pump back to life.', 'goal', { implemented: true, reward: 25 }),
   A('africa', 'water-carrier', "Fill Don't Spill", 'Balance a full water pot across the rocks without spilling.', 'goal'),
+  A('africa', 'save-soil', 'Save the Soil', 'Protect the farmland from drought and wind with sustainable farming.', 'timed', { implemented: true, reward: 30 }),
 
   A('oceania', 'plant-forest', 'Plant a Forest', 'Match the seedling cards in pairs to replant the forest.', 'goal', { implemented: true, reward: 25 }),
   A('oceania', 'build-nest', 'Build a Nest', 'Catch twigs, leaves and feathers; dodge the junk.', 'goal'),
+  A('oceania', 'grow-garden', 'Grow the Garden', 'Slide matching plants together until a tomato plant grows.', 'timed', { implemented: true, reward: 30 }),
 
   A('antarctica', 'save-chicks', 'Save the Chicks', 'Keep chicks safe on a shrinking platform.', 'timed', { coop: true }),
   A('antarctica', 'melting-platforms', 'Melting Platforms', 'Hop across platforms that melt behind you.', 'goal'),
   A('antarctica', 'ice-stacking', 'Ice Stacking', 'Stack ice cubes into a stable tower.', 'relaxed'),
 
   A('europe', 'chemical-matching', 'Chemical Matching', 'Pair each chemical with its safe containment.', 'goal', { implemented: true, reward: 30 }),
+  A('europe', 'chemical-tubes', 'Chemical Tubes', 'Pour the leaked chemicals between tubes until each holds just one.', 'timed', { implemented: true, reward: 30 }),
+  A('europe', 'solar-light', 'Solar Panel Light', 'Turn the solar panels to bounce the light to the house of the same colour.', 'timed', { implemented: true, reward: 30 }),
 ];
 
 /** Recurring environmental incidents: new work added to a zone, never replacing earlier progress. */

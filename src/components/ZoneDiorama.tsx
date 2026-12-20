@@ -326,33 +326,41 @@ type IslandArt = {
   smoke?: [number, number][];
   /** Where the zone marker sits on the island, as % of the frame. */
   pin?: { left: number; top: number };
+  /** The healed island, cross-faded in (and the smoke faded out) once the region is saved. */
+  restored?: { src: string; x: number; y: number; w: number; h: number };
 };
 const ISLAND_ART: Partial<Record<ZoneId, IslandArt>> = {
   americas: {
     src: '/games/americas/island.webp', x: 20, y: 130, w: 760, h: 760 / 1.5306,
     smoke: [[318, 152], [282, 206], [588, 160]],
     pin: { left: 50, top: 43.5 },
+    restored: { src: '/games/americas/island-restored.webp', x: 20, y: 195, w: 760, h: 760 / 1.8594 },
   },
   africa: {
     src: '/games/africa/island.webp', x: 2, y: 150, w: 736, h: 736 / 1.5953,
     pin: { left: 48.5, top: 43.5 },
+    restored: { src: '/games/africa/island-restored.webp', x: 1, y: 136, w: 733, h: 733 / 1.5480 },
   },
   asia: {
     src: '/games/asia/island.webp', x: 20, y: 168, w: 760, h: 760 / 1.7716,
     smoke: [[372, 186], [560, 184]],
     pin: { left: 47, top: 50 },
+    restored: { src: '/games/asia/island-restored.webp', x: 27, y: 227, w: 749, h: 749 / 2.0349 },
   },
   antarctica: {
-    src: '/games/antarctica/island.webp', x: 20, y: 190, w: 760, h: 760 / 1.9184,
+    src: '/games/antarctica/island.webp', x: 22, y: 164, w: 756, h: 756 / 1.7528,
     pin: { left: 39, top: 43 },
+    restored: { src: '/games/antarctica/island-restored.webp', x: 20, y: 190, w: 760, h: 760 / 1.9184 },
   },
   oceania: {
     src: '/games/oceania/island.webp', x: 20, y: 185, w: 760, h: 760 / 1.8699,
     pin: { left: 52, top: 44 },
+    restored: { src: '/games/oceania/island-restored.webp', x: 22, y: 135, w: 754, h: 754 / 1.7294 },
   },
   europe: {
     src: '/games/europe/island.webp', x: 30, y: 112, w: 740, h: 740 / 1.4325,
     pin: { left: 56, top: 54 },
+    restored: { src: '/games/europe/island-restored.webp', x: 30, y: 130, w: 740, h: 740 / 1.5510 },
   },
 };
 
@@ -398,8 +406,15 @@ export function ZoneDiorama({ state, zone, meId, onEnter }: Props) {
         <g className="diorama__float">
           {art ? (
             <>
-              {art.smoke && <SmokePuffs at={art.smoke} />}
-              <image href={art.src} x={art.x} y={art.y} width={art.w} height={art.h} preserveAspectRatio="xMidYMid meet" />
+              {art.smoke && (
+                <g className={`dio-fade ${art.restored && p >= 1 ? 'is-off' : ''}`}><SmokePuffs at={art.smoke} /></g>
+              )}
+              <image href={art.src} x={art.x} y={art.y} width={art.w} height={art.h} preserveAspectRatio="xMidYMid meet"
+                className={`dio-fade ${art.restored && p >= 1 ? 'is-off' : ''}`} />
+              {art.restored && (
+                <image href={art.restored.src} x={art.restored.x} y={art.restored.y} width={art.restored.w} height={art.restored.h}
+                  preserveAspectRatio="xMidYMid meet" className={`dio-fade ${p >= 1 ? '' : 'is-off'}`} />
+              )}
             </>
           ) : (
           <Island zone={zone} p={p}>

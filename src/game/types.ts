@@ -2,6 +2,9 @@ export type ZoneId = 'americas' | 'asia' | 'africa' | 'oceania' | 'antarctica' |
 
 export type MaterialId = 'seeds' | 'filters' | 'recyclers' | 'neutralisers' | 'parts' | 'habitat';
 
+/** Each Iba collects one resource for the shared restoration. */
+export type RoleId = 'water' | 'soil' | 'seeds' | 'sunlight' | 'nutrients' | 'wildlife';
+
 export type IbaId = 'hiba' | 'siba' | 'shuba' | 'giba' | 'miba' | 'viba';
 
 export type Mood = 'idle' | 'walk' | 'happy' | 'surprised' | 'worried' | 'celebrate' | 'downed';
@@ -21,6 +24,8 @@ export interface Player {
   region: string;
   energy: number;
   restingUntil: number | null;
+  /** How much of their role's resource this Iba has collected (missing in older saves = 0). */
+  collected?: number;
 }
 
 /** One piece of restoration work. Origin 'incident' tasks are added later and never replace base ones. */

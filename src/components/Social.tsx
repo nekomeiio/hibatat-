@@ -5,9 +5,8 @@ import { ACTIVITIES, EMOJI_REACTIONS, MATERIALS, MATERIAL_IDS, PRESET_MESSAGES, 
 import { COOP_MAX, MATERIAL_PRICE } from '../data/balance';
 import { capName, ibaLabel } from '../game/helpers';
 import { Iba } from './Iba';
-import { Hearts } from './ui';
 
-type Tab = 'chat' | 'requests' | 'trade' | 'ibas';
+type Tab = 'chat' | 'trade';
 
 /** Requests from other Ibas that you could answer right now. */
 export const incomingRequests = (s: GameState) => {
@@ -114,17 +113,6 @@ function BarterFoot({ id }: { id: number }) {
   );
 }
 
-function Requests() {
-  const { state } = useGame();
-  const incoming = incomingRequests(state);
-  return (
-    <div className="req">
-      <h4>Nearby requests</h4>
-      {incoming.length === 0 && <p className="muted small">No open requests near you.</p>}
-      {incoming.map((r) => <RequestCard key={r.id} id={r.id} />)}
-    </div>
-  );
-}
 
 export function RequestCard({ id }: { id: number }) {
   const { state, dispatch } = useGame();
@@ -233,34 +221,6 @@ function Trade({ target, setTarget }: { target: string | null; setTarget: (id: s
   );
 }
 
-function Ibas({ onTrade }: { onTrade: (id: string) => void }) {
-  const { state, dispatch } = useGame();
-  const me = mePlayer(state)!;
-  return (
-    <ul className="ibas">
-      {state.players.map((p) => {
-        const dist = p.zone === me.zone ? 'Here' : canReach(state, me.zone, p.zone) ? '1 route away' : 'Far away';
-        return (
-          <li key={p.id} className="ibas__row">
-            <Iba id={p.iba} size={34} mood={p.downedAt ? 'downed' : 'idle'} />
-            <span>
-              <b>{p.id === me.id ? 'You' : ibaLabel(state, p.id)}</b>
-              <small>{ZONES[p.zone].name} · {dist}</small>
-            </span>
-            <Hearts n={p.hearts} />
-            {p.id !== me.id && (
-              p.downedAt && p.zone === me.zone ? (
-                <button className="btn btn--sm" disabled={me.hearts < 1} onClick={() => dispatch({ type: 'giveHeart', from: me.id, to: p.id })}>Give 💚</button>
-              ) : (
-                <button className="btn btn--sm" onClick={() => onTrade(p.id)}>Trade</button>
-              )
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
 
 /** Collapsible multiplayer dock shown during a session. */
 export function SocialDock() {
@@ -273,10 +233,9 @@ export function SocialDock() {
   useEffect(() => {
     if (open && tab === 'chat') setSeen(state.chat[state.chat.length - 1]?.id ?? 0);
   }, [open, tab, state.chat]);
-  const reqCount = incomingRequests(state).length + state.requests.filter((r) => r.status === 'open' && acceptedBy(r).length && r.from === state.me).length;
   const tradeCount = incomingTrades(state).length;
-  const tabs: [Tab, string, number][] = [['chat', '💬 Chat', unread], ['requests', '🤝 Requests', reqCount], ['trade', '🔁 Trade', tradeCount], ['ibas', '👽 Ibas', 0]];
-  const total = unread + reqCount + tradeCount;
+  const tabs: [Tab, string, number][] = [['chat', '💬 Chat', unread], ['trade', '🔁 Trade', tradeCount]];
+  const total = unread + tradeCount;
 
   return (
     <div className={`dock ${open ? 'is-open' : ''}`}>
@@ -292,9 +251,7 @@ export function SocialDock() {
           </div>
           <div className="dock__body">
             {tab === 'chat' && <Chat />}
-            {tab === 'requests' && <Requests />}
             {tab === 'trade' && <Trade target={target} setTarget={setTarget} />}
-            {tab === 'ibas' && <Ibas onTrade={(id) => { setTarget(id); setTab('trade'); }} />}
           </div>
           <p className="dock__note">Other Ibas are simulated players on this device.</p>
         </div>

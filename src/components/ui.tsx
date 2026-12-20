@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { earthProgress, mePlayer, pct, useGame, stuckOnContinent } from '../game/store';
+import { earthProgress, mePlayer, pct, roleOf, roleProgress, useGame, stuckOnContinent } from '../game/store';
 import { saveGame } from '../game/save';
-import { MAX_ENERGY, SESSION_TARGET_MS } from '../data/balance';
+import { MAX_ENERGY, ROLE_TARGET, SESSION_TARGET_MS } from '../data/balance';
 import { MATERIALS, MATERIAL_IDS, ZONE_IDS } from '../data/content';
 import { SEASON_ICON, SEASON_NAMES } from '../data/world';
 import { capacity, carried } from '../game/world';
@@ -124,6 +124,10 @@ export function Hud() {
           <label title="Energy: spent travelling and climbing. It only comes back when you make camp.">
             <span>⚡</span><ProgressBar value={me.energy / MAX_ENERGY} tone="gold" /><em>{Math.floor(me.energy)}</em>
           </label>
+          {/* Your progress: your role's resource. Everything you collect also fills Earth health. */}
+          <label title={`Your role: ${roleOf(me).name}. ${roleOf(me).does} — win mini-games and add materials to collect it. Everything you collect fills Earth health for the whole team.`}>
+            <span>{roleOf(me).icon}</span><ProgressBar value={roleProgress(me)} tone="leaf" /><em>{Math.min(me.collected ?? 0, ROLE_TARGET)}/{ROLE_TARGET}</em>
+          </label>
         </div>
       </div>
       <div className="hud__coins" title="Universal points">
@@ -202,7 +206,7 @@ export function EarthHealth({ compact = false }: { compact?: boolean }) {
   const bloomed = ZONE_IDS.filter((z) => state.zones[z].reachedFull).length;
   if (compact) {
     return (
-      <div className="eh" title="Earth health: average completion of all six regions (★ = regions saved)">
+      <div className="eh" title={`Earth health, the team's shared meter: the regions' games and tasks, plus what every Iba collects for their role (★ = regions saved).\n${state.players.map((p) => `${roleOf(p).icon} ${p.id[0].toUpperCase() + p.id.slice(1)} — ${roleOf(p).name} ${Math.min(p.collected ?? 0, ROLE_TARGET)}/${ROLE_TARGET}`).join('\n')}`}>
         <span className="season-pill">{SEASON_ICON[state.world.season]} {SEASON_NAMES[state.world.season]}</span>
         <div className="eh__main">
           <span className="eh__label">Earth health</span>

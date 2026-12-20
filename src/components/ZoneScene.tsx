@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import type { Player, ZoneId } from '../game/types';
 import { ZONES } from '../data/content';
 import { WILDLIFE, regionById, type Terrain, type Weather } from '../data/world';
@@ -198,7 +198,31 @@ interface SceneProps {
   weather: Weather;
   incident?: boolean;
   wildlife: string[];
+  /** Mini-games won and tasks completed in this region: each one grows a tree in the scene. */
+  grown?: number;
 }
+
+/**
+ * Plants that pop up in a painted scene, one per finished mini-game or task (not in Antarctica).
+ * Each region picks species that suit it; slots are spread over the ground, nearer ones lower and bigger.
+ * The Americas coast grows algae in its shallows instead of trees.
+ */
+const GROWN_TREES: Partial<Record<ZoneId, string[]>> = {
+  americas: ['algae-3', 'algae-2', 'algae-4', 'algae-1', 'algae-3', 'algae-2'],
+  africa: ['acacia', 'palm', 'dome', 'acacia', 'palm', 'dome'],
+  asia: ['bonsai', 'maple', 'cypress', 'dome', 'pine', 'bonsai'],
+  europe: ['oak', 'pine', 'cypress', 'dome', 'maple', 'pine'],
+  oceania: ['palm', 'acacia', 'maple', 'dome', 'palm', 'oak'],
+};
+const plantSrc = (name: string) => (name.startsWith('algae') ? `/games/americas/algae/${name}.webp` : `/trees/${name}.webp`);
+/** left (% across), bottom (% up), height (% of the scene's height). */
+const TREE_SLOTS: [number, number, number][] = [
+  [36, 3, 55], [60, 13, 38], [87, 2, 60], [48, 17, 31], [73, 8, 46], [24, 15, 36],
+];
+/** Algae stay low, along the waterline and the rocks. */
+const ALGAE_SLOTS: [number, number, number][] = [
+  [33, 4, 30], [61, 15, 20], [86, 3, 36], [47, 19, 15], [72, 7, 26], [18, 11, 23],
+];
 
 /** Regions with a painted backdrop: it replaces the drawn landscape; the Ibas, weather and wildlife stay on top. */
 /**
@@ -216,7 +240,11 @@ const SCENE_ART: Partial<Record<ZoneId, { src: string; focus?: string; restored?
 };
 
 /** Illustrated, layered view of the region you're standing in. Everything is keyed to restoration. */
-export function ZoneScene({ zone, region, health, players, weather, incident = false, wildlife }: SceneProps) {
+export function ZoneScene({ zone, region, health, players, weather, incident = false, wildlife, grown = 0 }: SceneProps) {
+  // Trees already grown when you arrive just stand there; only ones grown while you watch pop up.
+  const arrived = useRef({ zone, n: grown });
+  if (arrived.current.zone !== zone) arrived.current = { zone, n: grown };
+  const trees = (GROWN_TREES[zone] ?? []).slice(0, grown);
   const meId = useGame().state.me;
   const pal = ZONES[zone].palette;
   const r = regionById(region);
@@ -235,6 +263,14 @@ export function ZoneScene({ zone, region, health, players, weather, incident = f
           {art.restored && (
             <div className={`scene__art scene__art--restored ${health >= 1 ? 'is-on' : ''}`} style={{ backgroundImage: `url(${art.restored})`, backgroundPosition: art.restoredFocus ?? art.focus ?? 'center' }} aria-hidden />
           )}
+          {/* Farthest (highest) first, so nearer trees overlap them; rain and the Ibas stay on top. */}
+          {trees.map((name, i) => { const slots = name.startsWith('algae') ? ALGAE_SLOTS : TREE_SLOTS; return { name, i, slot: slots[i % slots.length] }; })
+            .sort((a, b) => b.slot[1] - a.slot[1])
+            .map(({ name, i, slot: [left, bottom, h] }) => (
+              <img key={i} src={plantSrc(name)} alt="" aria-hidden draggable={false}
+                className={`scene__tree ${name.startsWith('algae') ? 'scene__tree--algae' : ''} ${i >= arrived.current.n ? 'scene__tree--new' : ''}`}
+                style={{ left: `${left}%`, bottom: `${bottom}%`, height: `${h}%`, animationDelay: name.startsWith('algae') ? (i >= arrived.current.n ? `0s, ${-i * 0.7}s` : `${-i * 0.7}s`) : undefined }} />
+            ))}
         </>
       ) : (
       <svg viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice" className="scene__svg" aria-hidden>
